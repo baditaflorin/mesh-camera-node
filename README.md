@@ -1,0 +1,90 @@
+# mesh-camera-node
+
+[![pages](https://img.shields.io/badge/live-baditaflorin.github.io%2Fmesh-camera-node-3aa8a1)](https://baditaflorin.github.io/mesh-camera-node/)
+[![version](https://img.shields.io/badge/version-0.1.0-blue)](https://github.com/baditaflorin/mesh-camera-node/blob/main/package.json)
+[![license](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
+
+> Camera node for the camera-mesh: phones and tablets report person/motion events to the mesh
+
+**Live → https://baditaflorin.github.io/mesh-camera-node/**
+
+**Source → https://github.com/baditaflorin/mesh-camera-node**
+
+**Tip the dev (buy a coffee) → https://www.paypal.com/paypalme/florinbadita**
+
+---
+
+## What it is
+
+A camera for your home automation that lives in a browser tab. Open a join link on a phone, tablet or laptop, tap once to allow the camera, and the page watches for **a person, how many people, motion, or a named object** (any of the 80 COCO labels, e.g. `cat`). It reports only small **events** ("person present", "motion absent") into a peer-to-peer room. **Video never leaves the device.** A headless peer in the same room (the Go `camhub`) mints the join links, receives the events and can re-point the device later.
+
+A **rootless-computing** app: no backend of its own beyond the WebRTC stack listed below.
+
+- Detection runs in the browser (MediaPipe object detector, about 5 frames per second; frame differencing for motion).
+- The camera needs `https://` or `localhost`, which GitHub Pages provides.
+- Wire format and the join link: [PROTOCOL.md](PROTOCOL.md). Run, model loading, status values and what was verified: [CAMERA-NODE.md](CAMERA-NODE.md).
+- Append `?sim=1` to a join link to try it with a simulated detector and no camera.
+
+## Quickstart
+
+Join links come from the hub: `camhub invite -name kitchen -check person_presence` prints a link and a QR code. Opening it joins the room and applies the name and checks it carries. Link shape: `https://baditaflorin.github.io/mesh-camera-node/#r=<room>&x=<json>`.
+
+For local hacking:
+
+```bash
+git clone https://github.com/baditaflorin/mesh-common
+git clone https://github.com/baditaflorin/mesh-camera-node
+cd mesh-common && npm install --omit=dev --ignore-scripts && cd ..
+cd mesh-camera-node
+npm install
+npm run dev
+```
+
+`mesh-common` must sit as a **sibling** directory because `package.json` references it via `file:../mesh-common`.
+
+## Self-hosted infrastructure
+
+| Repo | Endpoint | Purpose |
+|---|---|---|
+| https://github.com/baditaflorin/signaling-server | `wss://turn.0docker.com/ws` | y-webrtc signaling fan-out |
+| https://github.com/baditaflorin/turn-token-server | `https://turn.0docker.com/credentials` | HMAC TURN creds, 1-hour TTL |
+| https://github.com/baditaflorin/coturn-hetzner | `turn:turn.0docker.com:3479` | TURN relay |
+
+## Settings overrides
+
+The settings drawer lets the user override signaling and TURN endpoints. localStorage keys:
+
+- `mesh-camera-node:signalingUrl`
+- `mesh-camera-node:turnTokenUrl`
+- `mesh-camera-node:iceServers`
+- `mesh-camera-node:room`
+
+If endpoints are blank or unreachable, the app falls back to STUN-only.
+
+## Version + commit on every screen
+
+The bottom-right footer on every screen of the live app shows:
+
+- `source` → this repo
+- `tip ♥` → PayPal
+- `vX.Y.Z · <short-sha>` — version from `package.json` plus the build-time git commit
+
+## Build & deploy
+
+GitHub Pages serves the committed `docs/` directory on the `main` branch. There is no GitHub Actions build workflow; local Husky-style hooks gate formatting / typecheck / smoke build before each push.
+
+```bash
+npm run smoke                                    # build + sanity-check docs/
+```
+
+## Privacy
+
+<!-- mesh:privacy-section:start -->
+Everything you publish to a room is visible to every peer in that room. Your local device's name, key, and choices stay local. Cryptographic signatures prove **who** wrote each entry; they do **not** prevent peers from reading or copying entries. The room URL is the access control — share it deliberately.
+
+See `docs/privacy.md` for the full threat model — capabilities used, what other peers in the mesh see, what the self-hosted infra sees, what stays local.
+<!-- mesh:privacy-section:end -->
+
+## License
+
+MIT — see `LICENSE`.

@@ -1,0 +1,46 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { Feature } from "../../src/Feature";
+import { config } from "../../src/config";
+
+function setCameraApi(present: boolean) {
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: present ? { getUserMedia: vi.fn() } : undefined,
+  });
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+});
+
+afterEach(() => setCameraApi(false));
+
+describe("Feature", () => {
+  it("waits for a tap before touching the camera and says it is idle", () => {
+    setCameraApi(true);
+    render(<Feature room={null} config={config} />);
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toMatch(/^node-/);
+    expect(screen.getByText("idle")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("reports no_camera honestly when the browser has no camera API", () => {
+    setCameraApi(false);
+    render(<Feature room={null} config={config} />);
+    expect(screen.getByText("no camera")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start camera" })).toBeNull();
+  });
+
+  it("runs the simulated detector with ?sim=1, no camera needed", () => {
+    setCameraApi(false);
+    window.history.replaceState(null, "", "/?sim=1");
+    render(<Feature room={null} config={config} />);
+    expect(screen.getByText("running")).toBeInTheDocument();
+    expect(screen.getByText(/Camera node \(simulated\)/)).toBeInTheDocument();
+    expect(screen.getByText("person presence")).toBeInTheDocument();
+  });
+});

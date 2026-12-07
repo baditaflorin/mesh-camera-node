@@ -1,0 +1,234 @@
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useAwareness, type YRoom } from "@baditaflorin/mesh-common";
+import { MotionDetector, ObjectModel, resolveModelUrl, simObservation } from "./detectors";
+import { Engine, requirements } from "./engine";
+import { ensureNode, saveNode, type StoredNode } from "./nodeConfig";
+import {
+  AWARENESS_FIELD,
+  CHECK_TYPES,
+  DEFAULT_CHECKS,
+  PROTOCOL_VERSION,
+  assignedChecks,
+  classifyCameraError,
+  type CamEvent,
+  type CamState,
+  type Check,
+  type CheckState,
+  type HubState,
+  type NodeStatus,
+} from "./protocol";
+
+const TICK_MS = 200; // about 5 frames per second
+const PUBLISH_MS = 1000; // live count/confidence are published at most once a second
+
+type Awareness = { cam?: CamState | HubState };
+
+export type CamNodeView = {
+  name: string;
+  status: NodeStatus;
+  detail?: string;
+  checks: Check[];
+  unsupported: string[];
+  state: Record<string, CheckState>;
+  /** Newest first, for display. */
+  events: CamEvent[];
+  hubRev: number | null;
+  /** Other peers in the room that publish a `cam` field. */
+  camPeers: number;
+};
+
+type Options = {
+  room: YRoom | null;
+  sim: boolean;
+  armed: boolean;
+  /** False when the browser has no getUserMedia (for example a non-HTTPS page). */
+  cameraSupported: boolean;
+  cameraReady: boolean;
+  cameraError: string | null;
+  videoRef: RefObject<HTMLVideoElement | null>;
+};
+
+function newInstance(): string {
+  const bytes = new Uint8Array(3);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function wasmBase(): string {
+  return `${import.meta.env.BASE_URL}mediapipe/wasm`;
+}
+
+export function useCamNode(o: Options): CamNodeView {
+  const aw = useAwareness<Awareness>(o.room);
+  const [stored, setStored] = useState<StoredNode>(() => ensureNode(localStorage));
+  const checks = useMemo(() => stored.checks ?? DEFAULT_CHECKS, [stored.checks]);
+  const need = useMemo(() => requirements(checks), [checks]);
+
+  const instance = useRef<string>("");
+  if (!instance.current) instance.current = newInstance();
+  const engine = useRef<Engine | null>(null);
+  if (!engine.current) engine.current = new Engine(instance.current);
+
+  const [model, setModel] = useState<{ phase: "none" | "loading" | "ready" | "error"; detail?: string }>({ phase: "none" });
+  const modelRef = useRef<ObjectModel | null>(null);
+  const [snap, setSnap] = useState<{ events: CamEvent[]; state: Record<string, CheckState>; seq: number }>({
+    events: [],
+    state: {},
+    seq: 0,
+  });
+
+  // ---- status -----------------------------------------------------------
+  let status: NodeStatus;
+  let detail: string | undefined;
+  if (o.sim) status = "running";
+  else if (!o.cameraSupported) {
+    status = "no_camera";
+    detail = window.isSecureContext ? "this browser has no camera API" : "camera needs HTTPS (or localhost)";
+  } else if (!o.armed) status = "idle";
+  else if (o.cameraError) ({ status, detail } = classifyCameraError(o.cameraError));
+  else if (!o.cameraReady) status = "loading";
+  else if (need.objects && model.phase === "error") {
+    status = "error";
+    detail = model.detail;
+  } else if (need.objects && model.phase !== "ready") status = "loading";
+  else status = "running";
+
+  // ---- engine follows the checks ---------------------------------------
+  useEffect(() => {
+    engine.current!.setChecks(checks, Date.now());
+  }, [checks]);
+
+  // ---- load the object model on demand ---------------------------------
+  useEffect(() => {
+    if (o.sim || !o.armed || !o.cameraReady || !need.objects || modelRef.current) return;
+    let cancelled = false;
+    setModel({ phase: "loading" });
+    ObjectModel.create({ modelUrl: resolveModelUrl(window.location.search, localStorage), wasmBase: wasmBase(), minScore: 0.2 })
+      .then((m) => {
+        if (cancelled) return m.close();
+        modelRef.current = m;
+        setModel({ phase: "ready" });
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setModel({ phase: "error", detail: `person detector failed: ${e instanceof Error ? e.message : String(e)}` });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [o.sim, o.armed, o.cameraReady, need.objects]);
+
+  useEffect(
+    () => () => {
+      modelRef.current?.close();
+      modelRef.current = null;
+    },
+    [],
+  );
+
+  // ---- publish to the mesh ---------------------------------------------
+  const statusRef = useRef({ status, detail, checks, unsupported: stored.unsupported, name: stored.name });
+  statusRef.current = { status, detail, checks, unsupported: stored.unsupported, name: stored.name };
+  const lastJson = useRef("");
+  const lastAt = useRef(0);
+
+  const publish = useRef(() => {});
+  publish.current = () => {
+    if (!o.room) return;
+    const e = engine.current!;
+    const s = statusRef.current;
+    const cam: CamState = {
+      v: PROTOCOL_VERSION,
+      role: "camera",
+      name: s.name,
+      status: s.status,
+      ...(s.detail ? { detail: s.detail } : {}),
+      caps: CHECK_TYPES,
+      checks: s.checks,
+      unsupported: s.unsupported,
+      state: e.state(),
+      seq: e.seq,
+      events: e.events,
+    };
+    const json = JSON.stringify(cam);
+    if (json === lastJson.current) return;
+    lastJson.current = json;
+    lastAt.current = Date.now();
+    aw.setLocal({ [AWARENESS_FIELD]: cam });
+    setSnap({ events: cam.events, state: cam.state, seq: cam.seq });
+  };
+
+  // Status, name or checks changed: say so right away.
+  useEffect(() => {
+    publish.current();
+  }, [o.room, aw.setLocal, status, detail, checks, stored.unsupported, stored.name]);
+
+  // ---- the frame loop ---------------------------------------------------
+  useEffect(() => {
+    if (status !== "running") return;
+    const e = engine.current!;
+    const simStart = Date.now();
+    const motion = !o.sim && need.motion ? new MotionDetector() : null;
+    const id = setInterval(() => {
+      const t = Date.now();
+      let events: CamEvent[];
+      try {
+        if (o.sim) events = e.observe(simObservation(t - simStart), t);
+        else {
+          const video = o.videoRef.current;
+          if (!video || video.readyState < 2 || video.videoWidth === 0) return;
+          const obs: { objects?: { label: string; conf: number }[]; motion?: number } = {};
+          if (need.objects && modelRef.current) obs.objects = modelRef.current.detect(video, performance.now());
+          if (motion) {
+            const m = motion.score(video);
+            if (m !== undefined) obs.motion = m;
+          }
+          events = e.observe(obs, t);
+        }
+      } catch (err) {
+        setModel({ phase: "error", detail: `detector failed: ${err instanceof Error ? err.message : String(err)}` });
+        return;
+      }
+      if (events.length > 0 || t - lastAt.current >= PUBLISH_MS) publish.current();
+    }, TICK_MS);
+    return () => clearInterval(id);
+  }, [status, o.sim, o.videoRef, need.objects, need.motion]);
+
+  // ---- hub assignment ---------------------------------------------------
+  const peers = aw.peers;
+  useEffect(() => {
+    for (const st of peers.values()) {
+      const a = assignedChecks(st?.cam, stored.name);
+      if (!a || a.rev === stored.hubRev) continue;
+      const next: StoredNode = { ...stored, checks: a.checks, unsupported: a.unsupported, hubRev: a.rev };
+      saveNode(localStorage, next);
+      setStored(next);
+      return;
+    }
+  }, [peers, stored]);
+
+  // ---- debugging handle (dev server only) -------------------------------
+  if (import.meta.env.DEV) {
+    (window as unknown as Record<string, unknown>).__camNode = {
+      room: o.room?.roomId ?? null,
+      peerId: o.room?.peerId ?? null,
+      local: aw.local,
+      peers: Object.fromEntries(peers),
+      /** Lets a dev console impersonate the hub: setLocal({ cam: { role: "hub", rev, assign } }). */
+      setLocal: aw.setLocal,
+    };
+  }
+
+  let camPeers = 0;
+  for (const st of peers.values()) if (st?.cam) camPeers++;
+  return {
+    name: stored.name,
+    status,
+    detail,
+    checks,
+    unsupported: stored.unsupported,
+    state: snap.state,
+    events: [...snap.events].reverse(),
+    hubRev: stored.hubRev,
+    camPeers,
+  };
+}
