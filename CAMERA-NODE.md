@@ -116,8 +116,9 @@ Verified (2026-12-07):
 NOT verified:
 - **Real detection.** No camera exists in the browser pane, so the MediaPipe model and wasm were never loaded
   at runtime and `MotionDetector` never ran on real frames. The build confirms they are emitted and chunked; nothing more.
-- **WebRTC to another machine**, including the Go peer. Both tabs were same-browser (BroadcastChannel). The default
-  signaling server was never contacted; the test pointed at an unreachable local URL on purpose.
+- **Phones, real cameras and cellular networks.** (Update 2026-12-07: the deployed page at
+  https://baditaflorin.github.io/mesh-camera-node/ in `?sim=1` mode connected to the Go hub `camhub` through the default
+  `wss://turn.0docker.com/ws`, STUN only, and the hub received its events. Nothing was tried on a phone or off the local network.)
 - Phones and tablets (iOS Safari arm gesture, back camera selection, battery/thermals while detecting).
 - `npm run build` as written (the script needs bash, the server has none); `playwright` e2e specs from the template
   were not run and still assert the starter UI.
