@@ -1,5 +1,5 @@
 /**
- * camera-mesh peer protocol v1 (see ../../PROTOCOL.md). Pure types and
+ * camera-mesh peer protocol v1 (see PROTOCOL.md at the repo root). Pure types and
  * validation, no React and no browser APIs, so it is unit-testable.
  */
 

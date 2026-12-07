@@ -2,7 +2,7 @@
 
 The browser half of camera-mesh. A phone or tablet opens a join link, taps once to
 allow the camera, and publishes detection **events** (never video) into a
-`mesh-common` room. Protocol: [`../PROTOCOL.md`](../PROTOCOL.md).
+`mesh-common` room. Protocol: [`PROTOCOL.md`](PROTOCOL.md).
 
 ## What the Go side needs to know
 
