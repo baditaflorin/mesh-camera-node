@@ -22,7 +22,8 @@ A **rootless-computing** app: no backend of its own beyond the WebRTC stack list
 
 - Detection runs in the browser (MediaPipe object detector, about 5 frames per second; frame differencing for motion).
 - The camera needs `https://` or `localhost`, which GitHub Pages provides.
-- Wire format and the join link: [PROTOCOL.md](PROTOCOL.md). Run, model loading, status values and what was verified: [CAMERA-NODE.md](CAMERA-NODE.md).
+- The hub that mints join links and receives the events: [go-camera-mesh](https://github.com/baditaflorin/go-camera-mesh) (`camhub`). Overview of the two together: [OVERVIEW.md](https://github.com/baditaflorin/go-camera-mesh/blob/main/OVERVIEW.md).
+- Wire format and the join link: [PROTOCOL.md](PROTOCOL.md) (a copy; the canonical one is in go-camera-mesh). Run, model loading, status values and what was verified: [CAMERA-NODE.md](CAMERA-NODE.md).
 - Append `?sim=1` to a join link to try it with a simulated detector and no camera.
 
 ## Quickstart

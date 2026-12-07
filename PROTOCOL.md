@@ -1,5 +1,7 @@
 # camera-mesh peer protocol (v1)
 
+> Canonical copy: https://github.com/baditaflorin/go-camera-mesh/blob/main/PROTOCOL.md. Change it there first.
+
 Pure mesh: no server in the data path. Camera nodes (phones, tablets, laptops) are
 `mesh-common` browser pages. The Go program is one more **peer** in the same
 y-webrtc room. Everything rides on **Yjs awareness** (JSON, ephemeral), field `cam`.
