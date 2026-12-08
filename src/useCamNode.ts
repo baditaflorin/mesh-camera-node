@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useAwareness, type YRoom } from "@baditaflorin/mesh-common";
-import { MotionDetector, ObjectModel, resolveModelUrl, simObservation } from "./detectors";
-import { Engine, requirements } from "./engine";
+import { FrameAnalyzer, ObjectModel, resolveModelUrl, simObservation } from "./detectors";
+import { Engine, requirements, type Detection, type Observation } from "./engine";
 import { ensureNode, saveNode, type StoredNode } from "./nodeConfig";
 import {
   AWARENESS_FIELD,
@@ -10,6 +10,7 @@ import {
   PROTOCOL_VERSION,
   assignedChecks,
   classifyCameraError,
+  parseChecks,
   type CamEvent,
   type CamState,
   type Check,
@@ -35,6 +36,18 @@ export type CamNodeView = {
   hubRev: number | null;
   /** Other peers in the room that publish a `cam` field. */
   camPeers: number;
+  /** Change this device's checks (drawn zones, lines, lights); saved like checks from a link. */
+  updateChecks: (fn: (current: Check[]) => Check[]) => void;
+  /** The latest frame's detections and brightness plus the live check state, for the preview overlay. */
+  getLive: () => LiveFrame;
+};
+
+/** What the preview overlay draws: refreshed every frame, never published. */
+export type LiveFrame = {
+  t: number;
+  objects: Detection[];
+  brightness?: number;
+  state: Record<string, CheckState>;
 };
 
 type Options = {
@@ -76,6 +89,17 @@ export function useCamNode(o: Options): CamNodeView {
     state: {},
     seq: 0,
   });
+
+  const live = useRef<{ t: number; objects: Detection[]; brightness?: number }>({ t: 0, objects: [] });
+  const getLive = useCallback((): LiveFrame => ({ ...live.current, state: engine.current!.state() }), []);
+
+  const updateChecks = useCallback((fn: (current: Check[]) => Check[]) => {
+    setStored((cur) => {
+      const next: StoredNode = { ...cur, checks: parseChecks(fn(cur.checks ?? DEFAULT_CHECKS)).checks };
+      saveNode(localStorage, next);
+      return next;
+    });
+  }, []);
 
   // ---- status -----------------------------------------------------------
   let status: NodeStatus;
@@ -167,21 +191,28 @@ export function useCamNode(o: Options): CamNodeView {
     if (status !== "running") return;
     const e = engine.current!;
     const simStart = Date.now();
-    const motion = !o.sim && need.motion ? new MotionDetector() : null;
+    const frames = !o.sim && (need.motion || need.lights) ? new FrameAnalyzer() : null;
     const id = setInterval(() => {
       const t = Date.now();
       let events: CamEvent[];
       try {
-        if (o.sim) events = e.observe(simObservation(t - simStart), t);
-        else {
+        if (o.sim) {
+          const obs = simObservation(t - simStart);
+          live.current = { t, objects: obs.objects ?? [], brightness: obs.brightness };
+          events = e.observe(obs, t);
+        } else {
           const video = o.videoRef.current;
           if (!video || video.readyState < 2 || video.videoWidth === 0) return;
-          const obs: { objects?: { label: string; conf: number }[]; motion?: number } = {};
+          const obs: Observation = {};
           if (need.objects && modelRef.current) obs.objects = modelRef.current.detect(video, performance.now());
-          if (motion) {
-            const m = motion.score(video);
-            if (m !== undefined) obs.motion = m;
+          if (frames) {
+            const f = frames.analyze(video);
+            if (f) {
+              if (need.motion && f.motion !== undefined) obs.motion = f.motion;
+              if (need.lights) obs.brightness = f.brightness;
+            }
           }
+          live.current = { t, objects: obs.objects ?? [], brightness: obs.brightness };
           events = e.observe(obs, t);
         }
       } catch (err) {
@@ -191,7 +222,7 @@ export function useCamNode(o: Options): CamNodeView {
       if (events.length > 0 || t - lastAt.current >= PUBLISH_MS) publish.current();
     }, TICK_MS);
     return () => clearInterval(id);
-  }, [status, o.sim, o.videoRef, need.objects, need.motion]);
+  }, [status, o.sim, o.videoRef, need.objects, need.motion, need.lights]);
 
   // ---- hub assignment ---------------------------------------------------
   const peers = aw.peers;
@@ -215,6 +246,8 @@ export function useCamNode(o: Options): CamNodeView {
       peers: Object.fromEntries(peers),
       /** Lets a dev console impersonate the hub: setLocal({ cam: { role: "hub", rev, assign } }). */
       setLocal: aw.setLocal,
+      /** The latest frame's detections (with boxes), brightness and live check state. */
+      getLive,
     };
   }
 
@@ -230,5 +263,7 @@ export function useCamNode(o: Options): CamNodeView {
     events: [...snap.events].reverse(),
     hubRev: stored.hubRev,
     camPeers,
+    updateChecks,
+    getLive,
   };
 }

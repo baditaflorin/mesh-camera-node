@@ -8,8 +8,18 @@ import {
   type MeshConfig,
   type YRoom,
 } from "@baditaflorin/mesh-common";
+import { flipLine, newLightsCheck, newLineCheck, newZoneCheck, removeCheck, renameCheck } from "./draw";
 import { simRequested } from "./nodeConfig";
-import type { CamEvent, Check, CheckState, NodeStatus } from "./protocol";
+import { Preview, type DrawKind } from "./Preview";
+import {
+  isLightsState,
+  isLineState,
+  isSpatial,
+  type CamEvent,
+  type Check,
+  type CheckState,
+  type NodeStatus,
+} from "./protocol";
 import { useCamNode } from "./useCamNode";
 import { useScreenAwake, wakeLockLine } from "./wakeLock";
 
@@ -24,23 +34,77 @@ const TONE: Record<NodeStatus, "live" | "warning" | "danger" | "neutral"> = {
   error: "danger",
 };
 
+const pct = (level: number) => `${Math.round(level * 100)}%`;
+
 function checkLabel(c: Check): string {
-  return c.type === "object" ? `object: ${c.params.label ?? "?"}` : c.type.replace("_", " ");
+  switch (c.type) {
+    case "object":
+      return `object: ${c.params.label ?? "?"}`;
+    case "zone":
+      return `zone: ${c.params.name ?? c.id}`;
+    case "line_crossing":
+      return `line: ${c.params.name ?? c.id}`;
+    default:
+      return c.type.replace("_", " ");
+  }
 }
 
 function stateText(c: Check, s: CheckState | undefined): string {
   if (!s) return "waiting";
+  if (isLineState(s)) return `in ${s.in} · out ${s.out} · ${s.inside} inside`;
+  if (isLightsState(s)) return s.on === undefined ? `watching · ${pct(s.level)}` : `${s.on ? "on" : "off"} · ${pct(s.level)}`;
   if (c.type === "person_count") return `${s.count} ${s.count === 1 ? "person" : "people"}`;
   if (s.present === undefined) return "watching";
+  if (c.type === "zone") return s.present ? `occupied${s.count > 0 ? ` (${s.count})` : ""}` : "empty";
   return s.present ? (c.type === "motion" ? "motion" : "present") : c.type === "motion" ? "still" : "absent";
 }
 
 function eventText(e: CamEvent): string {
-  if (e.state === "count") return `${e.count ?? 0} ${e.count === 1 ? "person" : "people"}`;
-  return e.state;
+  switch (e.state) {
+    case "count":
+      return `${e.count ?? 0} ${e.count === 1 ? "person" : "people"}`;
+    case "in":
+    case "out":
+      return `${e.state} (${e.count ?? 0} inside)`;
+    case "on":
+    case "off":
+      return `lights ${e.state}${e.level === undefined ? "" : ` ${pct(e.level)}`}`;
+    case "dwell":
+      return `staying ${Math.round((e.ms ?? 0) / 1000)} s`;
+    default:
+      return e.state;
+  }
 }
 
 const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour12: false });
+
+/** Name field that only applies a valid name (letters, digits, space, - and _, up to 32). */
+function NameField({ value, onCommit }: { value: string; onCommit: (name: string) => boolean }) {
+  const [text, setText] = useState(value);
+  const [bad, setBad] = useState(false);
+  const commit = () => {
+    if (text.trim() === value) return setBad(false);
+    const ok = onCommit(text);
+    setBad(!ok);
+    if (ok) setText(text.trim());
+  };
+  return (
+    <span className="cam-name-field">
+      <input
+        value={text}
+        maxLength={32}
+        aria-label="name"
+        aria-invalid={bad}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+        }}
+      />
+      {bad && <small role="alert">Letters, digits, space, - and _ only.</small>}
+    </span>
+  );
+}
 
 export function Feature({ room }: Props) {
   const sim = useMemo(() => simRequested(window.location.search, sessionStorage), []);
@@ -58,6 +122,20 @@ export function Feature({ room }: Props) {
   });
   // A phone screen that sleeps stops the camera, so hold the screen awake while running.
   const awake = useScreenAwake(node.status === "running");
+
+  // The picture is shown by default only while a zone, line or lights check needs it (to save battery).
+  const [previewPref, setPreviewPref] = useState<boolean | null>(null);
+  const [draw, setDraw] = useState<DrawKind | null>(null);
+  const hasSpatial = node.checks.some(isSpatial);
+  const showPreview = previewPref ?? hasSpatial;
+  const previewAvailable = sim || (armed && supported);
+  const mirrored = !sim && cam.facing === "user";
+  const hasLights = node.checks.some((c) => c.type === "lights");
+
+  const togglePreview = () => {
+    setPreviewPref(!showPreview);
+    setDraw(null);
+  };
 
   return (
     <MeshSurface as="section" tone="raised" padding="lg" className="cam-node">
@@ -89,21 +167,97 @@ export function Feature({ room }: Props) {
           Try again
         </button>
       )}
-      {!sim && armed && supported && (
-        <div className="cam-video">
-          <video ref={cam.videoRef} playsInline muted aria-label="camera preview" />
-          <button type="button" className="mesh-btn" onClick={() => cam.setFacing(cam.facing === "user" ? "environment" : "user")}>
-            {cam.facing === "user" ? "Use back camera" : "Use front camera"}
-          </button>
+
+      {previewAvailable && (
+        <div className="cam-preview">
+          <div className="cam-toolbar">
+            <button type="button" className="mesh-btn" aria-pressed={showPreview} onClick={togglePreview}>
+              {showPreview ? "Hide preview" : "Show preview"}
+            </button>
+            {!sim && (
+              <button type="button" className="mesh-btn" onClick={() => cam.setFacing(cam.facing === "user" ? "environment" : "user")}>
+                {cam.facing === "user" ? "Use back camera" : "Use front camera"}
+              </button>
+            )}
+          </div>
+          {showPreview && (
+            <div className="cam-toolbar" role="group" aria-label="add a check on the picture">
+              <button type="button" className="mesh-btn" aria-pressed={draw === "zone"} onClick={() => setDraw(draw === "zone" ? null : "zone")}>
+                Add zone
+              </button>
+              <button type="button" className="mesh-btn" aria-pressed={draw === "line"} onClick={() => setDraw(draw === "line" ? null : "line")}>
+                Add line
+              </button>
+              <button
+                type="button"
+                className="mesh-btn"
+                disabled={hasLights}
+                onClick={() =>
+                  node.updateChecks((cur) => {
+                    const c = newLightsCheck(cur);
+                    return c ? [...cur, c] : cur;
+                  })
+                }
+              >
+                Add lights check
+              </button>
+            </div>
+          )}
+          {showPreview && draw && (
+            <p className="cam-note" role="status">
+              {draw === "zone"
+                ? "Drag on the picture to draw a zone."
+                : 'Drag on the picture to draw a line. The arrow marks the way that counts as "in".'}
+            </p>
+          )}
+          <Preview
+            videoRef={sim ? null : cam.videoRef}
+            visible={showPreview}
+            mirrored={mirrored}
+            checks={node.checks}
+            getLive={node.getLive}
+            draw={showPreview ? draw : null}
+            onZone={(r) => {
+              node.updateChecks((cur) => [...cur, newZoneCheck(cur, r)]);
+              setDraw(null);
+            }}
+            onLine={(l) => {
+              node.updateChecks((cur) => [...cur, newLineCheck(cur, l)]);
+              setDraw(null);
+            }}
+          />
         </div>
       )}
 
       <h3 className="cam-h">Checks</h3>
       <ul className="cam-list">
         {node.checks.map((c) => (
-          <li key={c.id}>
+          <li key={c.id} className={isSpatial(c) ? "cam-check-spatial" : undefined}>
             <span>{checkLabel(c)}</span>
             <strong>{stateText(c, node.state[c.id])}</strong>
+            {isSpatial(c) && (
+              <span className="cam-check-tools">
+                {(c.type === "zone" || c.type === "line_crossing") && (
+                  <NameField
+                    value={c.params.name ?? c.id}
+                    onCommit={(name) => {
+                      const next = renameCheck(node.checks, c.id, name);
+                      if (!next) return false;
+                      node.updateChecks(() => next);
+                      return true;
+                    }}
+                  />
+                )}
+                {c.type === "line_crossing" && (
+                  <button type="button" className="mesh-btn" onClick={() => node.updateChecks((cur) => flipLine(cur, c.id))}>
+                    Flip in/out
+                  </button>
+                )}
+                <button type="button" className="mesh-btn" aria-label={`delete ${checkLabel(c)}`} onClick={() => node.updateChecks((cur) => removeCheck(cur, c.id))}>
+                  Delete
+                </button>
+              </span>
+            )}
           </li>
         ))}
         {node.checks.length === 0 && <li>none assigned</li>}
@@ -114,7 +268,9 @@ export function Feature({ room }: Props) {
       <ol className="cam-list" aria-live="polite">
         {node.events.slice(0, 8).map((e) => (
           <li key={e.id}>
-            <span>{clock(e.t)} {e.check}</span>
+            <span>
+              {clock(e.t)} {e.check}
+            </span>
             <strong>{eventText(e)}</strong>
           </li>
         ))}

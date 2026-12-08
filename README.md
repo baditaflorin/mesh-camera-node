@@ -21,6 +21,7 @@ A camera for your home automation that lives in a browser tab. Open a join link 
 A **rootless-computing** app: no backend of its own beyond the WebRTC stack listed below.
 
 - Detection runs in the browser (MediaPipe object detector, about 5 frames per second; frame differencing for motion).
+- Beyond presence it can watch a **zone** you draw on the picture, count **entries and exits** across a line, and tell whether the **lights** are on, reporting an event for each (see [CAMERA-NODE.md](CAMERA-NODE.md)).
 - The camera needs `https://` or `localhost`, which GitHub Pages provides.
 - The hub that mints join links and receives the events: [go-camera-mesh](https://github.com/baditaflorin/go-camera-mesh) (`camhub`). Overview of the two together: [OVERVIEW.md](https://github.com/baditaflorin/go-camera-mesh/blob/main/OVERVIEW.md).
 - Wire format and the join link: [PROTOCOL.md](PROTOCOL.md) (a copy; the canonical one is in go-camera-mesh). Run, model loading, status values and what was verified: [CAMERA-NODE.md](CAMERA-NODE.md).

@@ -139,13 +139,22 @@ describe("ring, ids and check changes", () => {
 
 describe("requirements", () => {
   it("lists what detectors the checks need", () => {
-    expect(requirements([])).toEqual({ objects: false, motion: false, minScore: 1 });
-    expect(requirements([{ id: "m", type: "motion", params: {} }])).toEqual({ objects: false, motion: true, minScore: 1 });
+    expect(requirements([])).toEqual({ objects: false, motion: false, lights: false, minScore: 1 });
+    expect(requirements([{ id: "m", type: "motion", params: {} }])).toEqual({ objects: false, motion: true, lights: false, minScore: 1 });
     expect(requirements([presence({ minConfidence: 0.4 }), counter({ minConfidence: 0.7 })])).toEqual({
       objects: true,
       motion: false,
+      lights: false,
       minScore: 0.4,
     });
+  });
+
+  it("lights needs no model; zones and lines need the object model", () => {
+    const lights: Check = { id: "l", type: "lights", params: { ...CHECK_DEFAULTS.lights } };
+    expect(requirements([lights])).toEqual({ objects: false, motion: false, lights: true, minScore: 1 });
+    const zone: Check = { id: "z", type: "zone", params: { ...CHECK_DEFAULTS.zone, name: "z", x: 0, y: 0, w: 1, h: 1, minConfidence: 0.35 } };
+    const line: Check = { id: "n", type: "line_crossing", params: { ...CHECK_DEFAULTS.line_crossing, name: "n", x1: 0.5, y1: 0, x2: 0.5, y2: 1 } };
+    expect(requirements([zone, line])).toEqual({ objects: true, motion: false, lights: false, minScore: 0.35 });
   });
 });
 

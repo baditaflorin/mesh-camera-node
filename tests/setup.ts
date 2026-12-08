@@ -39,3 +39,8 @@ if (typeof (globalThis as { Element?: typeof Element }).Element !== "undefined")
   ElP.setPointerCapture ??= () => {};
   ElP.scrollIntoView ??= () => {};
 }
+
+// jsdom has no canvas: make getContext return null quietly instead of logging "not implemented".
+if (typeof HTMLCanvasElement !== "undefined") {
+  HTMLCanvasElement.prototype.getContext = (() => null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+}

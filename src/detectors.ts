@@ -1,5 +1,5 @@
 import type { ObjectDetector } from "@mediapipe/tasks-vision";
-import type { Observation } from "./engine";
+import type { Detection, Observation } from "./engine";
 
 /**
  * Where the object-detection model comes from. EfficientDet-Lite0 (float16,
@@ -28,6 +28,33 @@ export function resolveModelUrl(search: string, storage?: Pick<Storage, "getItem
   return DEFAULT_MODEL_URL;
 }
 
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+const round4 = (v: number) => Math.round(v * 10_000) / 10_000;
+
+/**
+ * Turns a MediaPipe bounding box (pixels of the video frame) into a detection with a
+ * normalized box and its reference point, the bottom centre of the box, as frame
+ * fractions. Without a box or a frame size the detection simply has no position.
+ */
+export function toDetection(
+  label: string,
+  conf: number,
+  box: { originX: number; originY: number; width: number; height: number } | undefined,
+  frameW: number,
+  frameH: number,
+): Detection {
+  const d: Detection = { label: label.toLowerCase(), conf };
+  if (!box || !(frameW > 0) || !(frameH > 0)) return d;
+  const x = clamp01(box.originX / frameW);
+  const y = clamp01(box.originY / frameH);
+  const w = clamp01((box.originX + box.width) / frameW) - x;
+  const h = clamp01((box.originY + box.height) / frameH) - y;
+  d.box = { x: round4(x), y: round4(y), w: round4(w), h: round4(h) };
+  d.x = round4(x + w / 2);
+  d.y = round4(y + h);
+  return d;
+}
+
 /** MediaPipe object detector, created lazily so its bundle and wasm load only when needed. */
 export class ObjectModel {
   private lastTs = 0;
@@ -51,15 +78,15 @@ export class ObjectModel {
     }
   }
 
-  detect(video: HTMLVideoElement, nowMs: number): { label: string; conf: number }[] {
+  detect(video: HTMLVideoElement, nowMs: number): Detection[] {
     // MediaPipe requires strictly increasing timestamps.
     const ts = nowMs > this.lastTs ? nowMs : this.lastTs + 1;
     this.lastTs = ts;
     const res = this.detector.detectForVideo(video, ts);
-    const out: { label: string; conf: number }[] = [];
+    const out: Detection[] = [];
     for (const d of res.detections) {
       const top = d.categories[0];
-      if (top) out.push({ label: top.categoryName.toLowerCase(), conf: top.score });
+      if (top) out.push(toDetection(top.categoryName, top.score, d.boundingBox, video.videoWidth, video.videoHeight));
     }
     return out;
   }
@@ -83,8 +110,23 @@ export function motionScore(prev: Uint8ClampedArray, cur: Uint8ClampedArray, pix
   return changed / n;
 }
 
-/** Frame differencing on a 64x48 downscale of the video. The first frame has nothing to compare with. */
-export class MotionDetector {
+/** Mean brightness of an RGBA frame, 0 (black) to 1 (white), by the same luma weights as motionScore. */
+export function meanBrightness(rgba: Uint8ClampedArray): number {
+  const n = rgba.length >> 2;
+  if (n === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const o = i << 2;
+    sum += rgba[o]! * 0.299 + rgba[o + 1]! * 0.587 + rgba[o + 2]! * 0.114;
+  }
+  return sum / n / 255;
+}
+
+/**
+ * One cheap look at a 64x48 downscale of the video: how much changed since the previous
+ * frame (motion; the first frame has nothing to compare with) and how bright it is (lights).
+ */
+export class FrameAnalyzer {
   private readonly canvas = document.createElement("canvas");
   private readonly ctx: CanvasRenderingContext2D | null;
   private prev: Uint8ClampedArray | null = null;
@@ -95,26 +137,41 @@ export class MotionDetector {
     this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
   }
 
-  score(video: HTMLVideoElement): number | undefined {
+  analyze(video: HTMLVideoElement): { motion?: number; brightness: number } | undefined {
     if (!this.ctx) return undefined;
     this.ctx.drawImage(video, 0, 0, 64, 48);
     const cur = this.ctx.getImageData(0, 0, 64, 48).data;
     const prev = this.prev;
     this.prev = cur;
-    return prev ? motionScore(prev, cur) : undefined;
+    const brightness = meanBrightness(cur);
+    return prev ? { motion: motionScore(prev, cur), brightness } : { brightness };
   }
 }
 
 /**
  * Synthetic frames for `?sim=1`, so the node can be exercised without a camera.
  * A 12 s cycle that touches every event type with the default hold times:
- * 0-2 s one person, 2-4 s two people, 4-12 s nobody (absent fires at 9 s).
+ * 0-2 s one person walks left to right along the bottom of the frame, 2-4 s that person
+ * walks back while a second one stands at the left, 4-12 s nobody (absent fires at 9 s).
+ * Zones and lines drawn on the frame see them move; the room is lit for the first 6 s of
+ * the cycle and dark for the rest, so a lights check reports on (at 3 s) and off (at 9 s).
  */
 export function simObservation(elapsedMs: number): Observation {
   const phase = ((elapsedMs % 12_000) + 12_000) % 12_000;
   const people = phase < 2_000 ? 1 : phase < 4_000 ? 2 : 0;
-  const objects: { label: string; conf: number }[] = [];
-  for (let i = 0; i < people; i++) objects.push({ label: "person", conf: 0.9 - i * 0.05 });
-  if (people > 0) objects.push({ label: "cup", conf: 0.8 });
-  return { objects, motion: people > 0 ? 0.08 : 0 };
+  const objects: Detection[] = [];
+  const at = (label: string, conf: number, x: number, y: number, w: number, h: number): Detection => ({
+    label,
+    conf,
+    x,
+    y,
+    box: { x: Math.max(0, x - w / 2), y: Math.max(0, y - h), w, h },
+  });
+  if (people > 0) {
+    const ax = phase < 2_000 ? 0.1 + 0.8 * (phase / 2_000) : 0.9 - 0.8 * ((phase - 2_000) / 2_000);
+    objects.push(at("person", 0.9, round4(ax), 0.85, 0.12, 0.45));
+    if (people > 1) objects.push(at("person", 0.85, 0.25, 0.85, 0.12, 0.45));
+    objects.push(at("cup", 0.8, 0.7, 0.6, 0.06, 0.08));
+  }
+  return { objects, motion: people > 0 ? 0.08 : 0, brightness: phase < 6_000 ? 0.55 : 0.08 };
 }
