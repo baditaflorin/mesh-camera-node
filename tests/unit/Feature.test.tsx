@@ -43,4 +43,34 @@ describe("Feature", () => {
     expect(screen.getByText(/Camera node \(simulated\)/)).toBeInTheDocument();
     expect(screen.getByText("person presence")).toBeInTheDocument();
   });
+
+  it("while running, says honestly whether the screen is kept awake", async () => {
+    setCameraApi(false);
+    window.history.replaceState(null, "", "/?sim=1");
+    // jsdom has no Wake Lock API: the page must tell the person to keep the screen on
+    render(<Feature room={null} config={config} />);
+    expect(await screen.findByText(/Keep the screen on/)).toBeInTheDocument();
+  });
+
+  it("says the screen is kept awake when the API grants the lock", async () => {
+    setCameraApi(false);
+    window.history.replaceState(null, "", "/?sim=1");
+    const release = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "wakeLock", {
+      configurable: true,
+      value: { request: vi.fn(async () => ({ release, addEventListener: () => undefined })) },
+    });
+    try {
+      render(<Feature room={null} config={config} />);
+      expect(await screen.findByText(/Keeping the screen awake/)).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(navigator, "wakeLock", { configurable: true, value: undefined });
+    }
+  });
+
+  it("shows no wake-lock line before the camera runs", () => {
+    setCameraApi(true);
+    render(<Feature room={null} config={config} />);
+    expect(screen.queryByText(/screen/i)).toBeNull();
+  });
 });

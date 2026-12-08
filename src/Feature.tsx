@@ -11,6 +11,7 @@ import {
 import { simRequested } from "./nodeConfig";
 import type { CamEvent, Check, CheckState, NodeStatus } from "./protocol";
 import { useCamNode } from "./useCamNode";
+import { useScreenAwake, wakeLockLine } from "./wakeLock";
 
 type Props = { room: YRoom | null; config: MeshConfig };
 
@@ -55,6 +56,8 @@ export function Feature({ room }: Props) {
     cameraError: cam.error,
     videoRef: cam.videoRef,
   });
+  // A phone screen that sleeps stops the camera, so hold the screen awake while running.
+  const awake = useScreenAwake(node.status === "running");
 
   return (
     <MeshSurface as="section" tone="raised" padding="lg" className="cam-node">
@@ -67,6 +70,7 @@ export function Feature({ room }: Props) {
         <MeshPresence count={room ? room.peerCount + 1 : 1} label="in the room" state={room ? "connected" : "connecting"} />
       </div>
       {node.detail && <p role="alert">{node.detail}</p>}
+      {node.status === "running" && <p className="cam-note">{wakeLockLine(awake)}</p>}
 
       {!sim && !armed && supported && (
         <MeshPermissionGate capability="camera" onRequest={() => setArmed(true)} requestLabel="Start camera">
