@@ -3,6 +3,8 @@
  * validation, no React and no browser APIs, so it is unit-testable.
  */
 
+import { validPassword } from "./secure";
+
 export const PROTOCOL_VERSION = 1;
 /** Awareness field every camera node and the hub write to. */
 export const AWARENESS_FIELD = "cam";
@@ -225,7 +227,15 @@ export function parseChecks(input: unknown): { checks: Check[]; unsupported: str
   return { checks, unsupported };
 }
 
-export type NodeLink = { name: string | null; checks: Check[]; unsupported: string[] };
+export type NodeLink = {
+  name: string | null;
+  checks: Check[];
+  unsupported: string[];
+  /** The room password from `pw`, or null. */
+  password: string | null;
+  /** True when the link has an `x` payload made by a hub (`v: 1`): it then also says "no password" by leaving `pw` out. */
+  fromHub: boolean;
+};
 
 /**
  * Reads the `x` payload of a join link: `{"v":1,"name":"kitchen","checks":[...]}`.
@@ -241,10 +251,11 @@ export function parseNodeLink(extra: unknown): NodeLink {
       x = null;
     }
   }
-  if (!isRecord(x)) return { name: null, checks: [], unsupported: [] };
+  if (!isRecord(x)) return { name: null, checks: [], unsupported: [], password: null, fromHub: false };
   const name = typeof x.name === "string" && NAME_RE.test(x.name.trim()) ? x.name.trim() : null;
   const { checks, unsupported } = parseChecks(x.checks);
-  return { name, checks, unsupported };
+  const password = validPassword(x.pw) ? x.pw : null;
+  return { name, checks, unsupported, password, fromHub: x.v === PROTOCOL_VERSION };
 }
 
 /** What a node runs when it was opened without any checks in its link. */

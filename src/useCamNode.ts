@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { useAwareness, type YRoom } from "@baditaflorin/mesh-common";
 import { FrameAnalyzer, ObjectModel, resolveModelUrl, simObservation } from "./detectors";
 import { Engine, requirements, type Detection, type Observation } from "./engine";
-import { ensureNode, saveNode, type StoredNode } from "./nodeConfig";
+import { ensureNode, readPassword, saveNode, type StoredNode } from "./nodeConfig";
+import { deriveKey, openCam, sealCam, type SealedCam } from "./secure";
 import {
   AWARENESS_FIELD,
   CHECK_TYPES,
@@ -22,7 +23,7 @@ import {
 const TICK_MS = 200; // about 5 frames per second
 const PUBLISH_MS = 1000; // live count/confidence are published at most once a second
 
-type Awareness = { cam?: CamState | HubState };
+type Awareness = { cam?: CamState | HubState | SealedCam };
 
 export type CamNodeView = {
   name: string;
@@ -34,6 +35,8 @@ export type CamNodeView = {
   /** Newest first, for display. */
   events: CamEvent[];
   hubRev: number | null;
+  /** True when a room password is in use: everything published is encrypted. */
+  secured: boolean;
   /** Other peers in the room that publish a `cam` field. */
   camPeers: number;
   /** Change this device's checks (drawn zones, lines, lights); saved like checks from a link. */
@@ -76,6 +79,25 @@ export function useCamNode(o: Options): CamNodeView {
   const [stored, setStored] = useState<StoredNode>(() => ensureNode(localStorage));
   const checks = useMemo(() => stored.checks ?? DEFAULT_CHECKS, [stored.checks]);
   const need = useMemo(() => requirements(checks), [checks]);
+
+  // Optional room password (from the join link): derive the key once per room, publish nothing until it exists.
+  const [password] = useState<string | null>(() => readPassword(localStorage));
+  const roomId = o.room?.roomId ?? null;
+  const [key, setKey] = useState<CryptoKey | null>(null);
+  useEffect(() => {
+    setKey(null);
+    if (!password || !roomId) return;
+    let cancelled = false;
+    deriveKey(password, roomId)
+      .then((k) => {
+        if (!cancelled) setKey(k);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [password, roomId]);
+  const sealSeq = useRef(0);
 
   const instance = useRef<string>("");
   if (!instance.current) instance.current = newInstance();
@@ -158,6 +180,7 @@ export function useCamNode(o: Options): CamNodeView {
   const publish = useRef(() => {});
   publish.current = () => {
     if (!o.room) return;
+    if (password && !key) return; // never publish in the clear while a password is set
     const e = engine.current!;
     const s = statusRef.current;
     const cam: CamState = {
@@ -177,14 +200,23 @@ export function useCamNode(o: Options): CamNodeView {
     if (json === lastJson.current) return;
     lastJson.current = json;
     lastAt.current = Date.now();
-    aw.setLocal({ [AWARENESS_FIELD]: cam });
+    if (key && roomId) {
+      const n = ++sealSeq.current; // sealing is async: only the newest state is sent
+      sealCam(key, roomId, cam)
+        .then((sealed) => {
+          if (n === sealSeq.current) aw.setLocal({ [AWARENESS_FIELD]: sealed });
+        })
+        .catch(() => {});
+    } else {
+      aw.setLocal({ [AWARENESS_FIELD]: cam });
+    }
     setSnap({ events: cam.events, state: cam.state, seq: cam.seq });
   };
 
   // Status, name or checks changed: say so right away.
   useEffect(() => {
     publish.current();
-  }, [o.room, aw.setLocal, status, detail, checks, stored.unsupported, stored.name]);
+  }, [o.room, aw.setLocal, status, detail, checks, stored.unsupported, stored.name, key]);
 
   // ---- the frame loop ---------------------------------------------------
   useEffect(() => {
@@ -227,15 +259,24 @@ export function useCamNode(o: Options): CamNodeView {
   // ---- hub assignment ---------------------------------------------------
   const peers = aw.peers;
   useEffect(() => {
-    for (const st of peers.values()) {
-      const a = assignedChecks(st?.cam, stored.name);
-      if (!a || a.rev === stored.hubRev) continue;
-      const next: StoredNode = { ...stored, checks: a.checks, unsupported: a.unsupported, hubRev: a.rev };
-      saveNode(localStorage, next);
-      setStored(next);
-      return;
-    }
-  }, [peers, stored]);
+    if (password && !key) return; // cannot read the hub yet
+    let cancelled = false;
+    void (async () => {
+      for (const st of peers.values()) {
+        const cam = await openCam(password ? key : null, roomId ?? "", st?.cam);
+        if (cancelled) return;
+        const a = assignedChecks(cam, stored.name);
+        if (!a || a.rev === stored.hubRev) continue;
+        const next: StoredNode = { ...stored, checks: a.checks, unsupported: a.unsupported, hubRev: a.rev };
+        saveNode(localStorage, next);
+        setStored(next);
+        return;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [peers, stored, key, password, roomId]);
 
   // ---- debugging handle (dev server only) -------------------------------
   if (import.meta.env.DEV) {
@@ -262,6 +303,7 @@ export function useCamNode(o: Options): CamNodeView {
     state: snap.state,
     events: [...snap.events].reverse(),
     hubRev: stored.hubRev,
+    secured: password !== null,
     camPeers,
     updateChecks,
     getLive,

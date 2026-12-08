@@ -149,6 +149,7 @@ export function Feature({ room }: Props) {
       </div>
       {node.detail && <p role="alert">{node.detail}</p>}
       {node.status === "running" && <p className="cam-note">{wakeLockLine(awake)}</p>}
+      {node.secured && <p className="cam-note">Encrypted with the room password.</p>}
 
       {!sim && !armed && supported && (
         <MeshPermissionGate capability="camera" onRequest={() => setArmed(true)} requestLabel="Start camera">

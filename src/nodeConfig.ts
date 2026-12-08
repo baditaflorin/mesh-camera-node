@@ -1,5 +1,6 @@
 import { parseMeshLink } from "@baditaflorin/mesh-common";
 import { parseNodeLink, type Check } from "./protocol";
+import { validPassword } from "./secure";
 
 type Store = Pick<Storage, "getItem" | "setItem">;
 
@@ -16,6 +17,26 @@ export type StoredNode = {
   /** Last hub `rev` applied, so a reload does not re-apply the same assignment. */
   hubRev: number | null;
 };
+
+const PW_KEY = "mesh-camera-node:pw";
+
+/** The room password this device was given by a link, or null. */
+export function readPassword(storage: Pick<Storage, "getItem">): string | null {
+  try {
+    const p = storage.getItem(PW_KEY);
+    return validPassword(p) ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePassword(storage: Store, password: string | null): void {
+  try {
+    storage.setItem(PW_KEY, password ?? "");
+  } catch {
+    /* storage blocked: the password then only lives until the page is reloaded without its link */
+  }
+}
 
 function randomName(): string {
   const bytes = new Uint8Array(2);
@@ -69,6 +90,8 @@ export function captureFromHash(hash: string, storage: Store): void {
   const link = parseMeshLink(hash);
   if (!link) return;
   const parsed = parseNodeLink(link.extra);
+  // A link made by a hub says whether the room has a password; one without `pw` clears an old one.
+  if (parsed.fromHub) savePassword(storage, parsed.password);
   if (parsed.name === null && parsed.checks.length === 0 && parsed.unsupported.length === 0) return;
   const cur = ensureNode(storage);
   const hasChecks = parsed.checks.length > 0 || parsed.unsupported.length > 0;

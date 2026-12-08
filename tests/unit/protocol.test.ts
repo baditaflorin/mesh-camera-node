@@ -53,8 +53,8 @@ describe("parseNodeLink", () => {
 
   it("rejects a bad name and survives garbage", () => {
     expect(parseNodeLink({ name: "<script>" }).name).toBeNull();
-    expect(parseNodeLink("{not json")).toEqual({ name: null, checks: [], unsupported: [] });
-    expect(parseNodeLink(null)).toEqual({ name: null, checks: [], unsupported: [] });
+    expect(parseNodeLink("{not json")).toEqual({ name: null, checks: [], unsupported: [], password: null, fromHub: false });
+    expect(parseNodeLink(null)).toEqual({ name: null, checks: [], unsupported: [], password: null, fromHub: false });
   });
 });
 
