@@ -4,6 +4,7 @@ import { FrameAnalyzer, ObjectModel, resolveModelUrl, simObservation } from "./d
 import { Engine, requirements, type Detection, type Observation } from "./engine";
 import { ensureNode, readPassword, saveNode, type StoredNode } from "./nodeConfig";
 import { deriveKey, openCam, sealCam, type SealedCam } from "./secure";
+import type { ServerLinkView } from "./useServerLink";
 import {
   AWARENESS_FIELD,
   CHECK_TYPES,
@@ -55,6 +56,8 @@ export type LiveFrame = {
 
 type Options = {
   room: YRoom | null;
+  /** Server mode (`camhub serve`): state goes up this link and assignments come down it; the mesh is not used. */
+  link?: ServerLinkView | null;
   sim: boolean;
   armed: boolean;
   /** False when the browser has no getUserMedia (for example a non-HTTPS page). */
@@ -78,10 +81,12 @@ export function useCamNode(o: Options): CamNodeView {
   const aw = useAwareness<Awareness>(o.room);
   const [stored, setStored] = useState<StoredNode>(() => ensureNode(localStorage));
   const checks = useMemo(() => stored.checks ?? DEFAULT_CHECKS, [stored.checks]);
+  // In server mode the server names the phone; the stored name is only the mesh-mode name.
+  const nodeName = o.link?.name ?? stored.name;
   const need = useMemo(() => requirements(checks), [checks]);
 
   // Optional room password (from the join link): derive the key once per room, publish nothing until it exists.
-  const [password] = useState<string | null>(() => readPassword(localStorage));
+  const [password] = useState<string | null>(() => (o.link ? null : readPassword(localStorage)));
   const roomId = o.room?.roomId ?? null;
   const [key, setKey] = useState<CryptoKey | null>(null);
   useEffect(() => {
@@ -149,7 +154,7 @@ export function useCamNode(o: Options): CamNodeView {
     if (o.sim || !o.armed || !o.cameraReady || !need.objects || modelRef.current) return;
     let cancelled = false;
     setModel({ phase: "loading" });
-    ObjectModel.create({ modelUrl: resolveModelUrl(window.location.search, localStorage), wasmBase: wasmBase(), minScore: 0.2 })
+    ObjectModel.create({ modelUrl: resolveModelUrl(window.location.search, localStorage, !!o.link), wasmBase: wasmBase(), minScore: 0.2 })
       .then((m) => {
         if (cancelled) return m.close();
         modelRef.current = m;
@@ -172,14 +177,14 @@ export function useCamNode(o: Options): CamNodeView {
   );
 
   // ---- publish to the mesh ---------------------------------------------
-  const statusRef = useRef({ status, detail, checks, unsupported: stored.unsupported, name: stored.name });
-  statusRef.current = { status, detail, checks, unsupported: stored.unsupported, name: stored.name };
+  const statusRef = useRef({ status, detail, checks, unsupported: stored.unsupported, name: nodeName });
+  statusRef.current = { status, detail, checks, unsupported: stored.unsupported, name: nodeName };
   const lastJson = useRef("");
   const lastAt = useRef(0);
 
   const publish = useRef(() => {});
   publish.current = () => {
-    if (!o.room) return;
+    if (!o.room && !o.link) return;
     if (password && !key) return; // never publish in the clear while a password is set
     const e = engine.current!;
     const s = statusRef.current;
@@ -200,7 +205,9 @@ export function useCamNode(o: Options): CamNodeView {
     if (json === lastJson.current) return;
     lastJson.current = json;
     lastAt.current = Date.now();
-    if (key && roomId) {
+    if (o.link) {
+      o.link.send(cam);
+    } else if (key && roomId) {
       const n = ++sealSeq.current; // sealing is async: only the newest state is sent
       sealCam(key, roomId, cam)
         .then((sealed) => {
@@ -216,7 +223,7 @@ export function useCamNode(o: Options): CamNodeView {
   // Status, name or checks changed: say so right away.
   useEffect(() => {
     publish.current();
-  }, [o.room, aw.setLocal, status, detail, checks, stored.unsupported, stored.name, key]);
+  }, [o.room, aw.setLocal, status, detail, checks, stored.unsupported, nodeName, key]);
 
   // ---- the frame loop ---------------------------------------------------
   useEffect(() => {
@@ -259,6 +266,7 @@ export function useCamNode(o: Options): CamNodeView {
   // ---- hub assignment ---------------------------------------------------
   const peers = aw.peers;
   useEffect(() => {
+    if (o.link) return; // server mode: the server's assignments arrive on the link, below
     if (password && !key) return; // cannot read the hub yet
     let cancelled = false;
     void (async () => {
@@ -276,7 +284,23 @@ export function useCamNode(o: Options): CamNodeView {
     return () => {
       cancelled = true;
     };
-  }, [peers, stored, key, password, roomId]);
+  }, [peers, stored, key, password, roomId, o.link]);
+
+  // ---- server assignment (server mode) -----------------------------------
+  // The server's `ok` and `assign` frames carry the owner's checks and a revision. Like a hub
+  // assignment, a revision already applied is not applied again, so drawing a zone survives a reconnect.
+  const srvAssign = o.link?.assignment ?? null;
+  useEffect(() => {
+    if (!srvAssign) return;
+    const { checks: parsed, unsupported } = parseChecks(srvAssign.checks);
+    setStored((cur) => {
+      if (cur.hubRev === srvAssign.rev) return cur;
+      // No checks assigned (or none valid) means the default presence check, not a camera that watches for nothing.
+      const next: StoredNode = { ...cur, checks: parsed.length > 0 ? parsed : null, unsupported, hubRev: srvAssign.rev };
+      saveNode(localStorage, next);
+      return next;
+    });
+  }, [srvAssign]);
 
   // ---- debugging handle (dev server only) -------------------------------
   if (import.meta.env.DEV) {
@@ -295,7 +319,7 @@ export function useCamNode(o: Options): CamNodeView {
   let camPeers = 0;
   for (const st of peers.values()) if (st?.cam) camPeers++;
   return {
-    name: stored.name,
+    name: nodeName,
     status,
     detail,
     checks,

@@ -21,9 +21,24 @@ import {
   type NodeStatus,
 } from "./protocol";
 import { useCamNode } from "./useCamNode";
+import type { ServerLinkView, ServerPhase } from "./useServerLink";
 import { useScreenAwake, wakeLockLine } from "./wakeLock";
 
-type Props = { room: YRoom | null; config: MeshConfig };
+/** `link` is set in server mode (`camhub serve`): there is no room, the server link replaces it. */
+type Props = { room: YRoom | null; config?: MeshConfig; link?: ServerLinkView };
+
+const LINK_TONE: Partial<Record<ServerPhase, "live" | "warning" | "danger" | "neutral">> = {
+  connected: "live",
+  connecting: "warning",
+  offline: "danger",
+  replaced: "warning",
+};
+const LINK_TEXT: Partial<Record<ServerPhase, string>> = {
+  connected: "connected to the server",
+  connecting: "connecting to the server",
+  offline: "offline, retrying",
+  replaced: "open in another tab",
+};
 
 const TONE: Record<NodeStatus, "live" | "warning" | "danger" | "neutral"> = {
   running: "live",
@@ -106,13 +121,14 @@ function NameField({ value, onCommit }: { value: string; onCommit: (name: string
   );
 }
 
-export function Feature({ room }: Props) {
+export function Feature({ room, link }: Props) {
   const sim = useMemo(() => simRequested(window.location.search, sessionStorage), []);
   const [armed, setArmed] = useState(false);
   const supported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
   const cam = useCamera({ armed: armed && !sim && supported, facing: "environment" });
   const node = useCamNode({
     room,
+    link,
     sim,
     armed,
     cameraSupported: supported,
@@ -145,15 +161,24 @@ export function Feature({ room }: Props) {
         <MeshStatusPill tone={TONE[node.status]} dot announce="polite">
           {node.status.replace("_", " ")}
         </MeshStatusPill>
-        <MeshPresence count={room ? room.peerCount + 1 : 1} label="in the room" state={room ? "connected" : "connecting"} />
+        {link ? (
+          <MeshStatusPill tone={LINK_TONE[link.phase] ?? "neutral"} dot announce="polite">
+            {LINK_TEXT[link.phase] ?? link.phase}
+          </MeshStatusPill>
+        ) : (
+          <MeshPresence count={room ? room.peerCount + 1 : 1} label="in the room" state={room ? "connected" : "connecting"} />
+        )}
       </div>
+      {link?.message && <p role="alert">{link.message}</p>}
       {node.detail && <p role="alert">{node.detail}</p>}
       {node.status === "running" && <p className="cam-note">{wakeLockLine(awake)}</p>}
       {node.secured && <p className="cam-note">Encrypted with the room password.</p>}
 
       {!sim && !armed && supported && (
         <MeshPermissionGate capability="camera" onRequest={() => setArmed(true)} requestLabel="Start camera">
-          <p className="cam-note">Video stays on this device. Only detection events are shared with the room.</p>
+          <p className="cam-note">
+            Video stays on this device. Only detection events are shared with {link ? "your camhub server" : "the room"}.
+          </p>
         </MeshPermissionGate>
       )}
       {!sim && armed && supported && (node.status === "denied" || node.status === "no_camera" || node.status === "error") && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MODEL_URL, motionScore, resolveModelUrl, simObservation } from "../../src/detectors";
+import { DEFAULT_MODEL_URL, motionScore, resolveModelUrl, serverModelUrl, simObservation } from "../../src/detectors";
 
 const frame = (r: number, n = 100) => new Uint8ClampedArray(Array.from({ length: n * 4 }, (_, i) => (i % 4 === 3 ? 255 : r)));
 
@@ -43,6 +43,21 @@ describe("resolveModelUrl", () => {
 
   it("rejects other schemes", () => {
     expect(resolveModelUrl("?model=javascript:alert(1)", store("data:text/plain,x"))).toBe(DEFAULT_MODEL_URL);
+  });
+});
+
+describe("resolveModelUrl in server mode", () => {
+  const store = (v: string | null) => ({ getItem: () => v });
+
+  it("defaults to the model the page ships on its own origin, never a third party", () => {
+    expect(resolveModelUrl("", store(null), true)).toBe(serverModelUrl());
+    expect(serverModelUrl("/mesh-camera-node/")).toBe("/mesh-camera-node/models/efficientdet_lite0.tflite");
+    expect(serverModelUrl()).not.toMatch(/^https?:/);
+  });
+
+  it("ignores any override that is not a same-origin path", () => {
+    expect(resolveModelUrl("?model=https://evil.example/m.tflite", store("//evil.example/m.tflite"), true)).toBe(serverModelUrl());
+    expect(resolveModelUrl("?model=/models/x.tflite", store(null), true)).toBe("/models/x.tflite");
   });
 });
 

@@ -1,4 +1,5 @@
 import { createMeshConfig } from "@baditaflorin/mesh-common";
+import { ACCENT_HEX } from "./accent";
 
 export const config = createMeshConfig({
   appName: "mesh-camera-node",
@@ -6,7 +7,7 @@ export const config = createMeshConfig({
   breadcrumbs: false,
   shellLayout: "inset",
   description: "Camera node for the camera-mesh: phones and tablets report person/motion events to the mesh",
-  accentHex: "#3aa8a1",
+  accentHex: ACCENT_HEX,
   version: __APP_VERSION__,
   commit: __GIT_COMMIT__,
   // Point a LAN or self-hosted install at its own signaling server and TURN issuer.

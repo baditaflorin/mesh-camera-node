@@ -44,6 +44,25 @@ npm run dev
 
 `mesh-common` must sit as a **sibling** directory because `package.json` references it via `file:../mesh-common`.
 
+## Server mode (`camhub serve`)
+
+The same built page also runs from a `camhub serve` install (see `go-camera-mesh/SERVER.md`). The server injects
+`<meta name="camhub-server" content="1">` into `index.html`; with that marker the page does not join the mesh at all.
+It loads a lean app (`src/ServerApp.tsx`) with no room, no signaling, no TURN request and no third-party request:
+
+- **Enrolling.** The owner makes a phone invite; its link is `https://<domain>/mesh-camera-node/#enroll=<token>`. The page
+  takes the token out of the address bar, POSTs it once to `/api/enroll` and stores the returned `{id, secret, name}` in
+  localStorage (`mesh-camera-node:srv`). A reload then goes straight to the socket. Opened without a link or stored
+  registration, the page says it is not registered.
+- **Socket.** `wss://<host>/ws/device`: a `hello` frame with id and secret, then `state` frames (the same state the mesh
+  mode publishes, at most about 5 a second, only on change). The server sends the owner's checks (`ok`, `assign`) and
+  can `revoked` the phone. It reconnects with a 1 s to 30 s backoff. A rejected or revoked phone forgets its credentials;
+  a phone opened in a second tab stops there (code 4409) and keeps its credentials, a reload takes it back.
+- **Name.** The server names the phone; it is never taken from the page.
+- **Nothing from outside.** The detection model is served from the page's own origin (`public/models/`, SHA-256 in its
+  README), the MediaPipe wasm already was, and in server mode `fetch` refuses any other origin (MediaPipe's own usage
+  logger would otherwise post to a Google address).
+
 ## Self-hosted infrastructure
 
 | Repo | Endpoint | Purpose |

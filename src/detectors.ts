@@ -14,18 +14,30 @@ export const DEFAULT_MODEL_URL =
 
 const MODEL_STORAGE_KEY = "mesh-camera-node:modelUrl";
 
-/** Resolution order: `?model=` query, stored override, default. Only http(s) or same-origin paths are accepted. */
-export function resolveModelUrl(search: string, storage?: Pick<Storage, "getItem">): string {
+/**
+ * In server mode (`camhub serve`) the model is served from the page's own origin, which ships it as
+ * `models/efficientdet_lite0.tflite` (see public/models/README.md); nothing is fetched from a third party.
+ */
+export function serverModelUrl(base: string = import.meta.env.BASE_URL): string {
+  return `${base}models/efficientdet_lite0.tflite`;
+}
+
+/**
+ * Resolution order: `?model=` query, stored override, default. Only http(s) or same-origin paths are
+ * accepted; in server mode only same-origin paths, and the default is the model shipped with the page.
+ */
+export function resolveModelUrl(search: string, storage?: Pick<Storage, "getItem">, server = false): string {
   const candidates: (string | null)[] = [new URLSearchParams(search).get("model")];
   try {
     candidates.push(storage?.getItem(MODEL_STORAGE_KEY) ?? null);
   } catch {
     /* storage blocked */
   }
+  const ok = server ? /^\/(?!\/)[^\s]+$/ : /^(https?:\/\/|\/)[^\s]+$/;
   for (const c of candidates) {
-    if (c && /^(https?:\/\/|\/)[^\s]+$/.test(c)) return c;
+    if (c && ok.test(c)) return c;
   }
-  return DEFAULT_MODEL_URL;
+  return server ? serverModelUrl() : DEFAULT_MODEL_URL;
 }
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
