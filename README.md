@@ -63,6 +63,14 @@ It loads a lean app (`src/ServerApp.tsx`) with no room, no signaling, no TURN re
   README), the MediaPipe wasm already was, and in server mode `fetch` refuses any other origin (MediaPipe's own usage
   logger would otherwise post to a Google address).
 
+## Left on a shelf
+
+- A camera that was on starts again after a reload, unless the browser refuses camera access. **Stop camera** turns that off.
+- A frozen or lost picture is noticed after 8 s and the camera is reopened, waiting longer between tries.
+- In server mode the phone sends a heartbeat and its battery (where the browser reports it) every 10 s.
+- The page can be added to the home screen. If the installed app does not know the phone, paste the phone link into it.
+- Browsers stop the camera in the background: keep the page in front and the phone on a charger.
+
 ## Self-hosted infrastructure
 
 | Repo | Endpoint | Purpose |

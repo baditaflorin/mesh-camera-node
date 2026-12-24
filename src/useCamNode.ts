@@ -4,6 +4,7 @@ import { FrameAnalyzer, ObjectModel, resolveModelUrl, simObservation } from "./d
 import { Engine, requirements, type Detection, type Observation } from "./engine";
 import { ensureNode, readPassword, saveNode, type StoredNode } from "./nodeConfig";
 import { deriveKey, openCam, sealCam, type SealedCam } from "./secure";
+import type { Battery } from "./unattended";
 import type { ServerLinkView } from "./useServerLink";
 import {
   AWARENESS_FIELD,
@@ -65,7 +66,14 @@ type Options = {
   cameraReady: boolean;
   cameraError: string | null;
   videoRef: RefObject<HTMLVideoElement | null>;
+  /** The picture froze or was lost: not watching, whatever the camera says. */
+  stalled?: boolean;
+  /** Reported to the server (server mode), with a heartbeat. */
+  battery?: Battery | null;
 };
+
+/** How often a phone says it is alive even when nothing changes (server mode). */
+const BEAT_MS = 10_000;
 
 function newInstance(): string {
   const bytes = new Uint8Array(3);
@@ -137,6 +145,10 @@ export function useCamNode(o: Options): CamNodeView {
     detail = window.isSecureContext ? "this browser has no camera API" : "camera needs HTTPS (or localhost)";
   } else if (!o.armed) status = "idle";
   else if (o.cameraError) ({ status, detail } = classifyCameraError(o.cameraError));
+  else if (o.stalled) {
+    status = "error";
+    detail = document.visibilityState === "visible" ? "no picture from the camera" : "the page is in the background";
+  }
   else if (!o.cameraReady) status = "loading";
   else if (need.objects && model.phase === "error") {
     status = "error";
@@ -183,6 +195,8 @@ export function useCamNode(o: Options): CamNodeView {
   const lastAt = useRef(0);
 
   const publish = useRef(() => {});
+  const batteryRef = useRef(o.battery);
+  batteryRef.current = o.battery;
   publish.current = () => {
     if (!o.room && !o.link) return;
     if (password && !key) return; // never publish in the clear while a password is set
@@ -200,6 +214,8 @@ export function useCamNode(o: Options): CamNodeView {
       state: e.state(),
       seq: e.seq,
       events: e.events,
+      // only for camhub: the beat changes every 10 s, so a silent phone is noticed
+      ...(o.link ? { health: { beat: Math.floor(Date.now() / BEAT_MS), ...batteryRef.current } } : {}),
     };
     const json = JSON.stringify(cam);
     if (json === lastJson.current) return;
@@ -224,6 +240,14 @@ export function useCamNode(o: Options): CamNodeView {
   useEffect(() => {
     publish.current();
   }, [o.room, aw.setLocal, status, detail, checks, stored.unsupported, nodeName, key]);
+
+  // ---- heartbeat (server mode) -------------------------------------------
+  const serverMode = !!o.link;
+  useEffect(() => {
+    if (!serverMode) return;
+    const id = setInterval(() => publish.current(), BEAT_MS);
+    return () => clearInterval(id);
+  }, [serverMode]);
 
   // ---- the frame loop ---------------------------------------------------
   useEffect(() => {

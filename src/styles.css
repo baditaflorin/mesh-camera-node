@@ -240,3 +240,22 @@ body,
   justify-content: space-between;
   gap: 1rem;
 }
+
+.cam-paste {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.cam-paste input {
+  font: inherit;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: inherit;
+}
+
+.cam-node .mesh-btn {
+  min-height: 44px;
+}

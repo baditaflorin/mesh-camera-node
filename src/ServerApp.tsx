@@ -1,7 +1,35 @@
 import { MeshThemeProvider, getMeshVisualProfileTokens, meshAccentText, MeshSurface } from "@baditaflorin/mesh-common";
 import { ACCENT_HEX } from "./accent";
 import { Feature } from "./Feature";
+import { ENROLL_KEY } from "./serverMode";
+import { tokenFromLink } from "./unattended";
 import { useServerLink } from "./useServerLink";
+import { useState } from "react";
+
+/** An installed (home-screen) app may not share the browser's storage, so a link can be pasted into it. */
+function PasteLink() {
+  const [text, setText] = useState("");
+  const [bad, setBad] = useState(false);
+  return (
+    <form
+      className="cam-paste"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const token = tokenFromLink(text);
+        if (!token) return setBad(true);
+        sessionStorage.setItem(ENROLL_KEY, token);
+        window.location.reload();
+      }}
+    >
+      <label htmlFor="phone-link">Paste your phone link</label>
+      <input id="phone-link" value={text} autoComplete="off" autoCapitalize="off" spellCheck={false} onChange={(e) => (setText(e.target.value), setBad(false))} />
+      <button type="submit" className="mesh-btn mesh-btn-primary">
+        Connect
+      </button>
+      {bad && <p role="alert">That is not a phone link. Copy the whole link from the camhub dashboard.</p>}
+    </form>
+  );
+}
 
 /**
  * The page when `camhub serve` serves it. It deliberately skips the mesh shell (MeshAppProvider,
@@ -30,6 +58,7 @@ export function ServerApp() {
             <p role={link.phase === "enrolling" ? "status" : "alert"}>
               {link.phase === "enrolling" ? "One moment…" : link.message}
             </p>
+            {link.phase !== "enrolling" && <PasteLink />}
           </MeshSurface>
         )}
       </main>

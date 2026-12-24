@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   MeshPermissionGate,
   MeshPresence,
@@ -22,6 +22,7 @@ import {
 } from "./protocol";
 import { useCamNode } from "./useCamNode";
 import type { ServerLinkView, ServerPhase } from "./useServerLink";
+import { useArmed, useBattery, useCameraWatchdog } from "./useUnattended";
 import { useScreenAwake, wakeLockLine } from "./wakeLock";
 
 /** `link` is set in server mode (`camhub serve`): there is no room, the server link replaces it. */
@@ -123,10 +124,17 @@ function NameField({ value, onCommit }: { value: string; onCommit: (name: string
 
 export function Feature({ room, link }: Props) {
   const sim = useMemo(() => simRequested(window.location.search, sessionStorage), []);
-  const [armed, setArmed] = useState(false);
   const supported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
-  const cam = useCamera({ armed: armed && !sim && supported, facing: "environment" });
+  // Remembered across reloads, so a phone on a shelf comes back by itself.
+  const [armed, setArmed] = useArmed(!sim && supported);
+  const [reopen, setReopen] = useState(false);
+  const cam = useCamera({ armed: armed && !sim && supported && !reopen, facing: "environment" });
+  const watch = useCameraWatchdog({ armed: armed && !sim && supported, ready: cam.ready, error: cam.error, videoRef: cam.videoRef });
+  useEffect(() => setReopen(watch.reopening), [watch.reopening]);
+  const battery = useBattery();
   const node = useCamNode({
+    stalled: watch.stalled,
+    battery,
     room,
     link,
     sim,
@@ -136,8 +144,9 @@ export function Feature({ room, link }: Props) {
     cameraError: cam.error,
     videoRef: cam.videoRef,
   });
-  // A phone screen that sleeps stops the camera, so hold the screen awake while running.
-  const awake = useScreenAwake(node.status === "running");
+  // A phone screen that sleeps stops the camera, so hold the screen awake while the camera should be on
+  // (also while it is stalled, or the phone would sleep in the middle of recovering).
+  const awake = useScreenAwake((armed && supported && !sim) || node.status === "running");
 
   // The picture is shown by default only while a zone, line or lights check needs it (to save battery).
   const [previewPref, setPreviewPref] = useState<boolean | null>(null);
@@ -186,11 +195,17 @@ export function Feature({ room, link }: Props) {
           type="button"
           className="mesh-btn mesh-btn-primary"
           onClick={() => {
-            setArmed(false);
-            setTimeout(() => setArmed(true), 0);
+            setReopen(true);
+            setTimeout(() => setReopen(false), 0);
           }}
         >
           Try again
+        </button>
+      )}
+
+      {!sim && armed && supported && (
+        <button type="button" className="mesh-btn" onClick={() => setArmed(false)}>
+          Stop camera
         </button>
       )}
 
@@ -260,7 +275,7 @@ export function Feature({ room, link }: Props) {
         {node.checks.map((c) => (
           <li key={c.id} className={isSpatial(c) ? "cam-check-spatial" : undefined}>
             <span>{checkLabel(c)}</span>
-            <strong>{stateText(c, node.state[c.id])}</strong>
+            <strong>{node.status === "running" ? stateText(c, node.state[c.id]) : "not watching"}</strong>
             {isSpatial(c) && (
               <span className="cam-check-tools">
                 {(c.type === "zone" || c.type === "line_crossing") && (

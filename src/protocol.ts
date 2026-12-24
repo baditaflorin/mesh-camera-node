@@ -100,6 +100,8 @@ export type CamState = {
   state: Record<string, CheckState>;
   seq: number;
   events: CamEvent[];
+  /** Server mode only: a heartbeat and the battery. */
+  health?: { beat: number; battery?: number; charging?: boolean };
 };
 
 export type HubState = {
