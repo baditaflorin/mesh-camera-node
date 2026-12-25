@@ -51,7 +51,7 @@
     "prettier": "^3.7.4",
     "typescript": "^5.9.3",
     "vite": "^7.0.0",
-    "vitest": "^2.1.0"
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=22"
