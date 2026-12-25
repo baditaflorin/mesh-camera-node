@@ -216,7 +216,9 @@ export class ServerLink {
         return;
       }
       case "assign":
-        if (this.ready && typeof m.rev === "number") this.h.onAssign({ rev: m.rev, checks: m.checks });
+        if (this.ready && typeof m.rev === "number") {
+          this.h.onAssign({ rev: m.rev, checks: m.checks, ...(typeof m.name === "string" ? { name: m.name } : {}) });
+        }
         return;
       case "revoked":
         this.running = false;

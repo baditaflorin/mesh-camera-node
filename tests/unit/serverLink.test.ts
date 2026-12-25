@@ -155,6 +155,8 @@ describe("ServerLink handshake", () => {
     s.ws().say({ t: "assign", rev: 2, checks: [{ id: "z", type: "zone" }] });
     s.ws().say({ t: "assign", checks: [] }); // no rev
     expect(s.assigns.map((a) => a.rev)).toEqual([1, 2]);
+    s.ws().say({ t: "assign", name: "pantry", rev: 2, checks: [] }); // renamed on the open line
+    expect(s.assigns.at(-1)?.name).toBe("pantry");
   });
 });
 
