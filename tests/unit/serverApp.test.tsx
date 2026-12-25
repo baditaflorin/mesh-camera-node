@@ -67,6 +67,25 @@ describe("ServerApp", () => {
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("kitchen");
   });
 
+  it("lets a newly opened link replace what the phone was before", async () => {
+    localStorage.setItem(SRV_KEY, JSON.stringify({ ...CREDS, name: "hall" }));
+    sessionStorage.setItem(ENROLL_KEY, TOKEN);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(CREDS), { status: 200 })));
+    render(<ServerApp />);
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("kitchen"));
+    expect(JSON.parse(localStorage.getItem(SRV_KEY)!)).toEqual(CREDS);
+  });
+
+  it("keeps being the camera it was when the new link does not work", async () => {
+    localStorage.setItem(SRV_KEY, JSON.stringify(CREDS));
+    sessionStorage.setItem(ENROLL_KEY, TOKEN);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "this link was already used or has expired" }), { status: 403 })));
+    render(<ServerApp />);
+    await waitFor(() => expect(FakeWS.all).toHaveLength(1));
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("kitchen");
+    expect(screen.getByText("this link was already used or has expired")).toBeInTheDocument();
+  });
+
   it("shows the server's reason when the link is bad, and forgets the spent token", async () => {
     sessionStorage.setItem(ENROLL_KEY, TOKEN);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "this link was already used or has expired" }), { status: 403 })));
@@ -91,7 +110,7 @@ describe("ServerApp", () => {
     expect(FakeWS.all).toHaveLength(1);
     lastWs().open();
     expect(lastWs().sent[0]).toEqual({ t: "hello", v: 1, id: CREDS.id, secret: CREDS.secret });
-    expect(screen.getByText("connecting to the server")).toBeInTheDocument();
+    expect(screen.getByText("Connecting to your camhub…")).toBeInTheDocument();
   });
 
   it("uses the server's name and checks, reports state under that name, and shows the link status", async () => {
@@ -99,10 +118,9 @@ describe("ServerApp", () => {
     render(<ServerApp />);
     lastWs().open();
     lastWs().say({ t: "ok", name: "porch", rev: 4, checks: [{ id: "m1", type: "motion" }] });
-    expect(await screen.findByText("connected to the server")).toBeInTheDocument();
+    expect(await screen.findByText("Connected to your camhub")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("porch");
-    expect(screen.getByText("motion")).toBeInTheDocument(); // the assigned check replaced the default
-    expect(screen.queryByText("person presence")).toBeNull();
+    expect(screen.getByText("Looks for: movement")).toBeInTheDocument(); // the assigned check replaced the default
     expect(JSON.parse(localStorage.getItem(SRV_KEY)!).name).toBe("porch");
     // The state published before `ok` carried the stored name; the next one (within the 5/s guard) is the server's.
     type Sent = { t: string; cam: { name: string; role: string; v: number; checks: Array<{ id: string }> } };
@@ -119,7 +137,7 @@ describe("ServerApp", () => {
     render(<ServerApp />);
     lastWs().open();
     lastWs().say({ t: "ok", name: "kitchen", rev: 1, checks: [] });
-    expect(await screen.findByText("person presence")).toBeInTheDocument();
+    expect(await screen.findByText("Looks for: a person")).toBeInTheDocument();
   });
 
   it("applies a later assign frame", async () => {

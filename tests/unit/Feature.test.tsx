@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { Feature } from "../../src/Feature";
 import { config } from "../../src/config";
 
@@ -19,11 +19,11 @@ beforeEach(() => {
 afterEach(() => setCameraApi(false));
 
 describe("Feature", () => {
-  it("waits for a tap before touching the camera and says it is idle", () => {
+  it("waits for a tap before touching the camera and says it is not watching yet", () => {
     setCameraApi(true);
     render(<Feature room={null} config={config} />);
     expect(screen.getByRole("heading", { level: 2 }).textContent).toMatch(/^node-/);
-    expect(screen.getByText("idle")).toBeInTheDocument();
+    expect(screen.getByText("Not watching yet")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start camera" })).toBeInTheDocument();
     expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
   });
@@ -31,7 +31,7 @@ describe("Feature", () => {
   it("reports no_camera honestly when the browser has no camera API", () => {
     setCameraApi(false);
     render(<Feature room={null} config={config} />);
-    expect(screen.getByText("no camera")).toBeInTheDocument();
+    expect(screen.getByText("No camera found")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start camera" })).toBeNull();
   });
 
@@ -39,9 +39,9 @@ describe("Feature", () => {
     setCameraApi(false);
     window.history.replaceState(null, "", "/?sim=1");
     render(<Feature room={null} config={config} />);
-    expect(screen.getByText("running")).toBeInTheDocument();
-    expect(screen.getByText(/Camera node \(simulated\)/)).toBeInTheDocument();
-    expect(screen.getByText("person presence")).toBeInTheDocument();
+    expect(screen.getByText("Watching")).toBeInTheDocument();
+    expect(screen.getByText(/Practice mode/)).toBeInTheDocument();
+    expect(screen.getByText("Looks for: a person")).toBeInTheDocument();
   });
 
   it("while running, says honestly whether the screen is kept awake", async () => {
@@ -72,5 +72,14 @@ describe("Feature", () => {
     setCameraApi(true);
     render(<Feature room={null} config={config} />);
     expect(screen.queryByText(/screen/i)).toBeNull();
+  });
+
+  it("darkens the screen on request and comes back with a tap", () => {
+    setCameraApi(false);
+    window.history.replaceState(null, "", "/?sim=1");
+    render(<Feature room={null} config={config} />);
+    fireEvent.click(screen.getByRole("button", { name: "Darken the screen" }));
+    fireEvent.click(screen.getByRole("button", { name: /Tap to light up the screen/ }));
+    expect(screen.queryByText("Tap to light up the screen")).toBeNull();
   });
 });

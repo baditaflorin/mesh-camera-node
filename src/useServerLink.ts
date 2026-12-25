@@ -9,9 +9,9 @@ import {
   type ServerCreds,
 } from "./serverMode";
 
-export const NOT_REGISTERED = "This phone is not registered. Ask the owner of this camhub for a new link.";
+export const NOT_REGISTERED = "This phone is not set up yet. On another device, open camhub, tap Add a camera, and point this phone's camera at the code.";
 export const REPLACED = "This camera is open in another tab or window. Close it there or reload here.";
-export const REMOVED = "This phone was removed or its key is invalid. Ask the owner for a new link.";
+export const REMOVED = "This phone was disconnected from camhub. To use it again, tap Add a camera in camhub and scan the new code.";
 
 export type ServerPhase =
   | "unregistered" // no credentials and no link: nothing to do
@@ -36,10 +36,11 @@ export type ServerLinkView = {
 
 /** Owns enrollment, the stored credentials and the socket. Nothing here touches the mesh. */
 export function useServerLink(): ServerLinkView {
-  const [creds, setCreds] = useState<ServerCreds | null>(() => readServerCreds(localStorage));
+  // A link that was just opened wins over what this phone was before: scanning a new code always does something.
+  const [creds, setCreds] = useState<ServerCreds | null>(() => (readEnrollToken(sessionStorage) ? null : readServerCreds(localStorage)));
   const [phase, setPhase] = useState<ServerPhase>(() => {
-    if (readServerCreds(localStorage)) return "connecting";
-    return readEnrollToken(sessionStorage) ? "enrolling" : "unregistered";
+    if (readEnrollToken(sessionStorage)) return "enrolling";
+    return readServerCreds(localStorage) ? "connecting" : "unregistered";
   });
   const [message, setMessage] = useState<string | null>(() =>
     readServerCreds(localStorage) || readEnrollToken(sessionStorage) ? null : NOT_REGISTERED,
@@ -70,6 +71,14 @@ export function useServerLink(): ServerLinkView {
         if (err.status !== 0) clearEnrollToken(sessionStorage);
         if (cancelled) return;
         setMessage(err.message);
+        const old = readServerCreds(localStorage);
+        if (old) {
+          // The new link did not work: carry on as the camera this phone already was.
+          setName(old.name);
+          setCreds(old);
+          setPhase("connecting");
+          return;
+        }
         setPhase("enroll_failed");
       });
     return () => {

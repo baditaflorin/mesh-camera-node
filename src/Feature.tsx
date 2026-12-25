@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  MeshPermissionGate,
   MeshPresence,
   MeshStatusPill,
   MeshSurface,
@@ -28,29 +27,66 @@ import { useScreenAwake, wakeLockLine } from "./wakeLock";
 /** `link` is set in server mode (`camhub serve`): there is no room, the server link replaces it. */
 type Props = { room: YRoom | null; config?: MeshConfig; link?: ServerLinkView };
 
-const LINK_TONE: Partial<Record<ServerPhase, "live" | "warning" | "danger" | "neutral">> = {
-  connected: "live",
-  connecting: "warning",
-  offline: "danger",
-  replaced: "warning",
-};
 const LINK_TEXT: Partial<Record<ServerPhase, string>> = {
-  connected: "connected to the server",
-  connecting: "connecting to the server",
-  offline: "offline, retrying",
-  replaced: "open in another tab",
+  connected: "Connected to your camhub",
+  connecting: "Connecting to your camhub…",
+  offline: "No connection. Trying again…",
+  replaced: "This camera is open in another tab",
 };
 
-const TONE: Record<NodeStatus, "live" | "warning" | "danger" | "neutral"> = {
-  running: "live",
-  loading: "warning",
-  idle: "neutral",
-  no_camera: "danger",
-  denied: "danger",
-  error: "danger",
+type Tone = "ok" | "wait" | "bad";
+
+/** What the big status says: the state in two or three words, and what to do about it. */
+const STATE: Record<NodeStatus, { tone: Tone; title: string; help: string }> = {
+  running: { tone: "ok", title: "Watching", help: "" },
+  loading: { tone: "wait", title: "Starting…", help: "This takes a few seconds." },
+  idle: { tone: "wait", title: "Not watching yet", help: "Tap the button below." },
+  no_camera: { tone: "bad", title: "No camera found", help: "Close other camera apps, then tap Try again." },
+  denied: { tone: "bad", title: "Camera blocked", help: "Allow the camera for this page in your browser's settings, then tap Try again." },
+  error: { tone: "bad", title: "Camera problem", help: "Tap Try again. If it stays, reload the page." },
 };
+
+const MARK: Record<Tone, string> = { ok: "✓", wait: "•", bad: "!" };
 
 const pct = (level: number) => `${Math.round(level * 100)}%`;
+
+/** What the camera makes of the picture, so the person can tell it is pointed the right way. */
+function seeing(checks: readonly Check[], state: Record<string, CheckState>): string {
+  const bits: string[] = [];
+  for (const c of checks) {
+    const s = state[c.id];
+    if (!s) continue;
+    if (isLineState(s)) bits.push(`${s.in} in, ${s.out} out`);
+    else if (isLightsState(s)) {
+      if (s.on !== undefined) bits.push(s.on ? "The lights are on" : "The lights are off");
+    } else if (c.type === "person_count") bits.push(s.count === 0 ? "I can't see anyone" : `I can see ${s.count} ${s.count === 1 ? "person" : "people"}`);
+    else if (s.present === undefined) continue;
+    else if (c.type === "person_presence") bits.push(s.present ? "I can see someone" : "I can't see anyone");
+    else if (c.type === "motion") bits.push(s.present ? "Something is moving" : "Nothing is moving");
+    else if (c.type === "zone") bits.push(s.present ? `Someone is in ${c.params.name ?? c.id}` : `${c.params.name ?? c.id} is empty`);
+  }
+  return bits.join(" · ") || "Looking…";
+}
+
+/** The same words the camhub dashboard uses. */
+function looksFor(c: Check): string {
+  switch (c.type) {
+    case "person_presence":
+      return "a person";
+    case "person_count":
+      return "how many people";
+    case "motion":
+      return "movement";
+    case "lights":
+      return "lights on or off";
+    case "zone":
+      return `the area ${c.params.name ?? c.id}`;
+    case "line_crossing":
+      return `the line ${c.params.name ?? c.id}`;
+    default:
+      return checkLabel(c);
+  }
+}
 
 function checkLabel(c: Check): string {
   switch (c.type) {
@@ -162,38 +198,52 @@ export function Feature({ room, link }: Props) {
     setDraw(null);
   };
 
+  // A phone on a shelf does not need a bright screen. The page stays in front, so the camera keeps running.
+  const [dim, setDim] = useState(false);
+
+  const view = STATE[node.status];
+  const running = node.status === "running";
+  const failed = node.status === "denied" || node.status === "no_camera" || node.status === "error";
+  const unplugged = !!battery && !battery.charging;
+
   return (
     <MeshSurface as="section" tone="raised" padding="lg" className="cam-node">
-      <p className="cam-eyebrow">Camera node{sim ? " (simulated)" : ""}</p>
+      {sim && <p className="cam-note">Practice mode: no real camera</p>}
       <h2 className="cam-name">{node.name}</h2>
-      <div className="cam-row">
-        <MeshStatusPill tone={TONE[node.status]} dot announce="polite">
-          {node.status.replace("_", " ")}
-        </MeshStatusPill>
-        {link ? (
-          <MeshStatusPill tone={LINK_TONE[link.phase] ?? "neutral"} dot announce="polite">
-            {LINK_TEXT[link.phase] ?? link.phase}
-          </MeshStatusPill>
-        ) : (
-          <MeshPresence count={room ? room.peerCount + 1 : 1} label="in the room" state={room ? "connected" : "connecting"} />
-        )}
+
+      <div className={`cam-hero cam-${view.tone}`} role="status">
+        <span className="cam-mark" aria-hidden="true">
+          {MARK[view.tone]}
+        </span>
+        <strong>{view.title}</strong>
+        <span>{running ? seeing(node.checks, node.state) : view.help}</span>
       </div>
+
+      {link ? (
+        <p className={`cam-link cam-link-${link.phase}`} role="status">
+          {LINK_TEXT[link.phase] ?? link.phase}
+        </p>
+      ) : (
+        <MeshPresence count={room ? room.peerCount + 1 : 1} label="in the room" state={room ? "connected" : "connecting"} />
+      )}
       {link?.message && <p role="alert">{link.message}</p>}
       {node.detail && <p role="alert">{node.detail}</p>}
-      {node.status === "running" && <p className="cam-note">{wakeLockLine(awake)}</p>}
-      {node.secured && <p className="cam-note">Encrypted with the room password.</p>}
 
       {!sim && !armed && supported && (
-        <MeshPermissionGate capability="camera" onRequest={() => setArmed(true)} requestLabel="Start camera">
+        <>
+          <button type="button" className="mesh-btn mesh-btn-primary cam-big" onClick={() => setArmed(true)}>
+            Start camera
+          </button>
           <p className="cam-note">
-            Video stays on this device. Only detection events are shared with {link ? "your camhub server" : "the room"}.
+            If the phone asks to use the camera, tap Allow. Video never leaves this phone, only what it notices is sent to{" "}
+            {link ? "your camhub" : "the room"}.
           </p>
-        </MeshPermissionGate>
+        </>
       )}
-      {!sim && armed && supported && (node.status === "denied" || node.status === "no_camera" || node.status === "error") && (
+      {!sim && armed && supported && failed && (
         <button
           type="button"
-          className="mesh-btn mesh-btn-primary"
+          className="mesh-btn mesh-btn-primary cam-big"
           onClick={() => {
             setReopen(true);
             setTimeout(() => setReopen(false), 0);
@@ -203,46 +253,58 @@ export function Feature({ room, link }: Props) {
         </button>
       )}
 
-      {!sim && armed && supported && (
-        <button type="button" className="mesh-btn" onClick={() => setArmed(false)}>
-          Stop camera
-        </button>
+      {armed && unplugged && (
+        <p className="cam-warn" role="alert">
+          Plug this phone into its charger ({battery.battery}% left).
+        </p>
       )}
+      {running && (
+        <>
+          <p className="cam-note">{wakeLockLine(awake)}</p>
+          <button type="button" className="mesh-btn mesh-btn-primary cam-big" onClick={() => setDim(true)}>
+            Darken the screen
+          </button>
+        </>
+      )}
+      {node.secured && <p className="cam-note">Encrypted with the room password.</p>}
+
+      <p className="cam-note">Looks for: {node.checks.map(looksFor).join(", ") || "nothing yet"}</p>
+      {node.unsupported.length > 0 && <p className="cam-note">Ignored: {node.unsupported.join(", ")}</p>}
 
       {previewAvailable && (
         <div className="cam-preview">
-          <div className="cam-toolbar">
-            <button type="button" className="mesh-btn" aria-pressed={showPreview} onClick={togglePreview}>
-              {showPreview ? "Hide preview" : "Show preview"}
-            </button>
-            {!sim && (
-              <button type="button" className="mesh-btn" onClick={() => cam.setFacing(cam.facing === "user" ? "environment" : "user")}>
-                {cam.facing === "user" ? "Use back camera" : "Use front camera"}
-              </button>
-            )}
-          </div>
+          <button type="button" className="mesh-btn" aria-pressed={showPreview} onClick={togglePreview}>
+            {showPreview ? "Hide picture and setup" : "Show picture and setup"}
+          </button>
           {showPreview && (
-            <div className="cam-toolbar" role="group" aria-label="add a check on the picture">
-              <button type="button" className="mesh-btn" aria-pressed={draw === "zone"} onClick={() => setDraw(draw === "zone" ? null : "zone")}>
-                Add zone
-              </button>
-              <button type="button" className="mesh-btn" aria-pressed={draw === "line"} onClick={() => setDraw(draw === "line" ? null : "line")}>
-                Add line
-              </button>
-              <button
-                type="button"
-                className="mesh-btn"
-                disabled={hasLights}
-                onClick={() =>
-                  node.updateChecks((cur) => {
-                    const c = newLightsCheck(cur);
-                    return c ? [...cur, c] : cur;
-                  })
-                }
-              >
-                Add lights check
-              </button>
-            </div>
+            <>
+              {!sim && (
+                <button type="button" className="mesh-btn" onClick={() => cam.setFacing(cam.facing === "user" ? "environment" : "user")}>
+                  {cam.facing === "user" ? "Use back camera" : "Use front camera"}
+                </button>
+              )}
+              <div className="cam-toolbar" role="group" aria-label="add a check on the picture">
+                <button type="button" className="mesh-btn" aria-pressed={draw === "zone"} onClick={() => setDraw(draw === "zone" ? null : "zone")}>
+                  Add zone
+                </button>
+                <button type="button" className="mesh-btn" aria-pressed={draw === "line"} onClick={() => setDraw(draw === "line" ? null : "line")}>
+                  Add line
+                </button>
+                <button
+                  type="button"
+                  className="mesh-btn"
+                  disabled={hasLights}
+                  onClick={() =>
+                    node.updateChecks((cur) => {
+                      const c = newLightsCheck(cur);
+                      return c ? [...cur, c] : cur;
+                    })
+                  }
+                >
+                  Add lights check
+                </button>
+              </div>
+            </>
           )}
           {showPreview && draw && (
             <p className="cam-note" role="status">
@@ -270,8 +332,10 @@ export function Feature({ room, link }: Props) {
         </div>
       )}
 
-      <h3 className="cam-h">Checks</h3>
-      <ul className="cam-list">
+      {showPreview && node.checks.length > 0 && (
+        <>
+          <h3 className="cam-h">Right now</h3>
+          <ul className="cam-list">
         {node.checks.map((c) => (
           <li key={c.id} className={isSpatial(c) ? "cam-check-spatial" : undefined}>
             <span>{checkLabel(c)}</span>
@@ -301,22 +365,45 @@ export function Feature({ room, link }: Props) {
             )}
           </li>
         ))}
-        {node.checks.length === 0 && <li>none assigned</li>}
-      </ul>
-      {node.unsupported.length > 0 && <p className="cam-note">Ignored: {node.unsupported.join(", ")}</p>}
+          </ul>
+        </>
+      )}
 
-      <h3 className="cam-h">Last events</h3>
-      <ol className="cam-list" aria-live="polite">
-        {node.events.slice(0, 8).map((e) => (
-          <li key={e.id}>
-            <span>
-              {clock(e.t)} {e.check}
-            </span>
-            <strong>{eventText(e)}</strong>
-          </li>
-        ))}
-        {node.events.length === 0 && <li>no events yet</li>}
-      </ol>
+      {showPreview && node.events.length > 0 && (
+        <>
+          <h3 className="cam-h">Last events</h3>
+          <ol className="cam-list" aria-live="polite">
+            {node.events.slice(0, 8).map((e) => (
+              <li key={e.id}>
+                <span>
+                  {clock(e.t)} {e.check}
+                </span>
+                <strong>{eventText(e)}</strong>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+
+      {!sim && armed && supported && (
+        <button
+          type="button"
+          className="mesh-btn cam-stop"
+          onClick={() => {
+            setDim(false);
+            setArmed(false);
+          }}
+        >
+          Stop camera
+        </button>
+      )}
+
+      {dim && (
+        <button type="button" className={`cam-dim cam-${view.tone}`} onClick={() => setDim(false)}>
+          <strong>{view.title}</strong>
+          <span>Tap to light up the screen</span>
+        </button>
+      )}
     </MeshSurface>
   );
 }

@@ -26,7 +26,7 @@ function PasteLink() {
       <button type="submit" className="mesh-btn mesh-btn-primary">
         Connect
       </button>
-      {bad && <p role="alert">That is not a phone link. Copy the whole link from the camhub dashboard.</p>}
+      {bad && <p role="alert">That is not a phone link. In camhub, tap Copy the link and paste all of it here.</p>}
     </form>
   );
 }
@@ -53,8 +53,7 @@ export function ServerApp() {
           <Feature room={null} link={link} />
         ) : (
           <MeshSurface as="section" tone="raised" padding="lg" className="cam-node">
-            <p className="cam-eyebrow">Camera node</p>
-            <h2 className="cam-name">{link.phase === "enrolling" ? "Registering this phone" : "Not connected"}</h2>
+            <h2 className="cam-name">{link.phase === "enrolling" ? "Setting up this phone" : "Not set up"}</h2>
             <p role={link.phase === "enrolling" ? "status" : "alert"}>
               {link.phase === "enrolling" ? "One moment…" : link.message}
             </p>

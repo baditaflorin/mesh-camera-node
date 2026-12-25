@@ -29,7 +29,7 @@ beforeEach(() => {
 describe("preview toggle", () => {
   it("is off by default when only presence checks run, to save battery", () => {
     open();
-    const btn = screen.getByRole("button", { name: "Show preview" });
+    const btn = screen.getByRole("button", { name: "Show picture and setup" });
     expect(btn).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByRole("button", { name: "Add zone" })).toBeNull();
     expect(document.querySelector(".cam-stage")).toHaveClass("cam-stage-off");
@@ -40,7 +40,7 @@ describe("preview toggle", () => {
       localStorage.clear();
       seed([c]);
       const { unmount } = open();
-      expect(screen.getByRole("button", { name: "Hide preview" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "Hide picture and setup" })).toHaveAttribute("aria-pressed", "true");
       expect(document.querySelector(".cam-stage")).not.toHaveClass("cam-stage-off");
       unmount();
     }
@@ -48,17 +48,17 @@ describe("preview toggle", () => {
 
   it("can be turned on to draw, and off again", () => {
     open();
-    fireEvent.click(screen.getByRole("button", { name: "Show preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show picture and setup" }));
     expect(screen.getByRole("button", { name: "Add zone" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add line" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add lights check" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Hide preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide picture and setup" }));
     expect(screen.queryByRole("button", { name: "Add zone" })).toBeNull();
   });
 
   it("explains what a drag will do once a shape is chosen", () => {
     open();
-    fireEvent.click(screen.getByRole("button", { name: "Show preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show picture and setup" }));
     fireEvent.click(screen.getByRole("button", { name: "Add line" }));
     expect(screen.getByText(/Drag on the picture to draw a line/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Add line" })).toHaveAttribute("aria-pressed", "true");
@@ -70,7 +70,7 @@ describe("preview toggle", () => {
 describe("lights check", () => {
   it("is added once, saved, and shown in the list", () => {
     open();
-    fireEvent.click(screen.getByRole("button", { name: "Show preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show picture and setup" }));
     const add = screen.getByRole("button", { name: "Add lights check" });
     fireEvent.click(add);
     expect(screen.getByText("lights")).toBeInTheDocument();
@@ -82,7 +82,7 @@ describe("lights check", () => {
 
   it("can be deleted again", () => {
     open();
-    fireEvent.click(screen.getByRole("button", { name: "Show preview" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show picture and setup" }));
     fireEvent.click(screen.getByRole("button", { name: "Add lights check" }));
     fireEvent.click(screen.getByRole("button", { name: "delete lights" }));
     expect(stored().map((c) => c.type)).toEqual(["person_presence"]);
@@ -144,6 +144,6 @@ describe("zones and lines in the list", () => {
   it("presence checks have no edit controls", () => {
     open();
     expect(screen.queryByRole("button", { name: /^delete/ })).toBeNull();
-    expect(screen.getByText("person presence")).toBeInTheDocument();
+    expect(screen.getByText("Looks for: a person")).toBeInTheDocument();
   });
 });
