@@ -13,6 +13,7 @@ import {
   PROTOCOL_VERSION,
   assignedChecks,
   classifyCameraError,
+  isSpatial,
   parseChecks,
   type CamEvent,
   type CamState,
@@ -128,13 +129,21 @@ export function useCamNode(o: Options): CamNodeView {
   const live = useRef<{ t: number; objects: Detection[]; brightness?: number }>({ t: 0, objects: [] });
   const getLive = useCallback((): LiveFrame => ({ ...live.current, state: engine.current!.state() }), []);
 
-  const updateChecks = useCallback((fn: (current: Check[]) => Check[]) => {
-    setStored((cur) => {
+  const storedRef = useRef(stored);
+  storedRef.current = stored;
+  const sendAreas = o.link?.sendAreas;
+  const updateChecks = useCallback(
+    (fn: (current: Check[]) => Check[]) => {
+      const cur = storedRef.current;
       const next: StoredNode = { ...cur, checks: parseChecks(fn(cur.checks ?? DEFAULT_CHECKS)).checks };
+      storedRef.current = next;
       saveNode(localStorage, next);
-      return next;
-    });
-  }, []);
+      setStored(next);
+      // camhub keeps what is drawn here, so that alerts can be about it and a new assignment keeps it
+      sendAreas?.((next.checks ?? []).filter(isSpatial));
+    },
+    [sendAreas],
+  );
 
   // ---- status -----------------------------------------------------------
   let status: NodeStatus;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { EnrollError, ServerLink, deviceSocketUrl, enroll, type LinkStatus } from "./serverLink";
+import { EnrollError, ServerLink, deviceSocketUrl, enroll, type LinkStatus, type ServerAct } from "./serverLink";
 import {
   clearEnrollToken,
   clearServerCreds,
@@ -32,6 +32,12 @@ export type ServerLinkView = {
   assignment: { seq: number; rev: number; checks: unknown } | null;
   /** Offers the phone's current state to the server. Safe to call before the socket is open. */
   send: (cam: unknown) => void;
+  /** An alert rule takes photos with this camera: the screen says so. */
+  photos: boolean;
+  /** The newest thing the server asked for (beep, speak, photograph); `seq` changes with each. */
+  act: (ServerAct & { seq: number }) | null;
+  sendAreas: (checks: unknown[]) => void;
+  sendPhoto: (id: string, jpegBase64: string) => void;
 };
 
 /** Owns enrollment, the stored credentials and the socket. Nothing here touches the mesh. */
@@ -48,6 +54,8 @@ export function useServerLink(): ServerLinkView {
   const [name, setName] = useState<string | null>(creds?.name ?? null);
   const [assignment, setAssignment] = useState<ServerLinkView["assignment"]>(null);
   const seq = useRef(0);
+  const [photos, setPhotos] = useState(false);
+  const [act, setAct] = useState<ServerLinkView["act"]>(null);
 
   // 1. A link was opened: trade its one-time token for this phone's credentials.
   useEffect(() => {
@@ -96,8 +104,10 @@ export function useServerLink(): ServerLinkView {
           setName(a.name);
           if (a.name !== creds.name) saveServerCreds(localStorage, { ...creds, name: a.name });
         }
+        if (a.photos !== undefined) setPhotos(a.photos);
         setAssignment({ seq: ++seq.current, rev: a.rev, checks: a.checks });
       },
+      onAct: (a) => setAct({ ...a, seq: ++seq.current }),
       onLost: (why) => {
         if (why === "replaced") {
           // The credentials are fine: keep them, stop here, and say why. A reload reconnects.
@@ -124,5 +134,8 @@ export function useServerLink(): ServerLinkView {
   linkRef.current = link;
   const send = useCallback((cam: unknown) => linkRef.current?.send(cam), []);
 
-  return { phase, message, name, assignment, send };
+  const sendAreas = useCallback((checks: unknown[]) => linkRef.current?.sendAreas(checks), []);
+  const sendPhoto = useCallback((id: string, jpeg: string) => linkRef.current?.sendPhoto(id, jpeg), []);
+
+  return { phase, message, name, assignment, send, photos, act, sendAreas, sendPhoto };
 }

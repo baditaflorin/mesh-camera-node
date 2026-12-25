@@ -63,8 +63,9 @@ function uniqueId(existing: readonly Check[], prefix: string): string {
   return `${prefix}${Date.now()}`;
 }
 
-function uniqueName(existing: readonly Check[], base: string): string {
+function uniqueName(existing: readonly Check[], base: string, asIs = false): string {
   const used = new Set(existing.map((c) => c.params.name));
+  if (asIs && !used.has(base)) return base;
   for (let n = 1; n < 1000; n++) {
     const name = `${base} ${n}`;
     if (!used.has(name)) return name;
@@ -72,19 +73,24 @@ function uniqueName(existing: readonly Check[], base: string): string {
   return `${base} ${Date.now()}`;
 }
 
-export function newZoneCheck(existing: readonly Check[], r: Rect): Check {
+/** What the person said a new area or line is for, before drawing it. */
+export type Intent = { name: string; label: string };
+
+export function newZoneCheck(existing: readonly Check[], r: Rect, intent?: Intent): Check {
+  const name = intent && isValidZoneName(intent.name) ? uniqueName(existing, intent.name.trim(), true) : uniqueName(existing, "zone");
   return {
     id: uniqueId(existing, "zone"),
     type: "zone",
-    params: { ...CHECK_DEFAULTS.zone, name: uniqueName(existing, "zone"), x: r.x, y: r.y, w: r.w, h: r.h },
+    params: { ...CHECK_DEFAULTS.zone, ...(intent ? { label: intent.label } : {}), name, x: r.x, y: r.y, w: r.w, h: r.h },
   };
 }
 
-export function newLineCheck(existing: readonly Check[], l: Line): Check {
+export function newLineCheck(existing: readonly Check[], l: Line, intent?: Intent): Check {
+  const name = intent && isValidZoneName(intent.name) ? uniqueName(existing, intent.name.trim(), true) : uniqueName(existing, "line");
   return {
     id: uniqueId(existing, "line"),
     type: "line_crossing",
-    params: { ...CHECK_DEFAULTS.line_crossing, name: uniqueName(existing, "line"), ...l },
+    params: { ...CHECK_DEFAULTS.line_crossing, ...(intent ? { label: intent.label } : {}), name, ...l },
   };
 }
 

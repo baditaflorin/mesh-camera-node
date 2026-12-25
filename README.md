@@ -16,7 +16,7 @@
 
 ## What it is
 
-A camera for your home automation that lives in a browser tab. Open a join link on a phone, tablet or laptop, tap once to allow the camera, and the page watches for **a person, how many people, motion, or a named object** (any of the 80 COCO labels, e.g. `cat`). It reports only small **events** ("person present", "motion absent") into a peer-to-peer room. **Video never leaves the device.** A headless peer in the same room (the Go `camhub`) mints the join links, receives the events and can re-point the device later.
+A camera for your home automation that lives in a browser tab. Open a join link on a phone, tablet or laptop, tap once to allow the camera, and the page watches for **a person, how many people, motion, or a named object** (any of the 80 COCO labels, e.g. `cat`). It reports only small **events** ("person present", "motion absent") into a peer-to-peer room. **Video never leaves the device.** (With `camhub serve`, an alert the owner set to "add a photo" sends one still picture to their own server, and the screen says so.) A headless peer in the same room (the Go `camhub`) mints the join links, receives the events and can re-point the device later.
 
 A **rootless-computing** app: no backend of its own beyond the WebRTC stack listed below.
 

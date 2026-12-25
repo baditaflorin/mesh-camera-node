@@ -20,6 +20,13 @@ This app is a peer-to-peer mesh. Any data that is shared via Yjs (the CRDT) or a
 - Settings: signaling/TURN overrides, room ID — all in localStorage.
 - Nothing is persisted server-side. When all peers leave the room, the CRDT state evaporates.
 
+## With a camhub server
+
+A phone linked to a camhub server sends it what it notices (small events), its status and battery level, and the areas
+and lines drawn on it. Video is never sent. One still photo is sent only when the server's owner made an alert with
+**Add a photo** and that alert fires; the camera screen says so beforehand and when it happens. The server keeps such
+photos for seven days at most.
+
 ## Capabilities used by this app
 
 <!-- mesh:capabilities-block:start -->

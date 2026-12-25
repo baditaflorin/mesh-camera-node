@@ -8,8 +8,9 @@ import {
   type YRoom,
 } from "@baditaflorin/mesh-common";
 import { flipLine, newLightsCheck, newLineCheck, newZoneCheck, removeCheck, renameCheck } from "./draw";
+import { AreaSetup, type AreaPlan } from "./AreaSetup";
 import { simRequested } from "./nodeConfig";
-import { Preview, type DrawKind } from "./Preview";
+import { Preview } from "./Preview";
 import {
   isLightsState,
   isLineState,
@@ -20,6 +21,7 @@ import {
   type NodeStatus,
 } from "./protocol";
 import { useCamNode } from "./useCamNode";
+import { useReactions } from "./useReactions";
 import type { ServerLinkView, ServerPhase } from "./useServerLink";
 import { useArmed, useBattery, useCameraWatchdog } from "./useUnattended";
 import { useScreenAwake, wakeLockLine } from "./wakeLock";
@@ -59,11 +61,15 @@ function seeing(checks: readonly Check[], state: Record<string, CheckState>): st
     if (isLineState(s)) bits.push(`${s.in} in, ${s.out} out`);
     else if (isLightsState(s)) {
       if (s.on !== undefined) bits.push(s.on ? "The lights are on" : "The lights are off");
-    } else if (c.type === "person_count") bits.push(s.count === 0 ? "I can't see anyone" : `I can see ${s.count} ${s.count === 1 ? "person" : "people"}`);
+    } else if (c.type === "object" && s.present !== undefined) bits.push(s.present ? `I can see a ${c.params.label}` : `No ${c.params.label}`);
+    else if (c.type === "person_count") bits.push(s.count === 0 ? "I can't see anyone" : `I can see ${s.count} ${s.count === 1 ? "person" : "people"}`);
     else if (s.present === undefined) continue;
     else if (c.type === "person_presence") bits.push(s.present ? "I can see someone" : "I can't see anyone");
     else if (c.type === "motion") bits.push(s.present ? "Something is moving" : "Nothing is moving");
-    else if (c.type === "zone") bits.push(s.present ? `Someone is in ${c.params.name ?? c.id}` : `${c.params.name ?? c.id} is empty`);
+    else if (c.type === "zone") {
+      const what = c.params.label && c.params.label !== "person" ? `A ${c.params.label}` : "Someone";
+      bits.push(s.present ? `${what} is in ${c.params.name ?? c.id}` : `${c.params.name ?? c.id} is empty`);
+    }
   }
   return bits.join(" · ") || "Looking…";
 }
@@ -77,6 +83,8 @@ function looksFor(c: Check): string {
       return "how many people";
     case "motion":
       return "movement";
+    case "object":
+      return `a ${c.params.label ?? "thing"}`;
     case "lights":
       return "lights on or off";
     case "zone":
@@ -186,7 +194,7 @@ export function Feature({ room, link }: Props) {
 
   // The picture is shown by default only while a zone, line or lights check needs it (to save battery).
   const [previewPref, setPreviewPref] = useState<boolean | null>(null);
-  const [draw, setDraw] = useState<DrawKind | null>(null);
+  const [plan, setPlan] = useState<AreaPlan | null>(null);
   const hasSpatial = node.checks.some(isSpatial);
   const showPreview = previewPref ?? hasSpatial;
   const previewAvailable = sim || (armed && supported);
@@ -195,8 +203,9 @@ export function Feature({ room, link }: Props) {
 
   const togglePreview = () => {
     setPreviewPref(!showPreview);
-    setDraw(null);
+    setPlan(null);
   };
+  const reaction = useReactions(link, cam.videoRef, sim);
 
   // A phone on a shelf does not need a bright screen. The page stays in front, so the camera keeps running.
   const [dim, setDim] = useState(false);
@@ -236,7 +245,8 @@ export function Feature({ room, link }: Props) {
           </button>
           <p className="cam-note">
             If the phone asks to use the camera, tap Allow. Video never leaves this phone, only what it notices is sent to{" "}
-            {link ? "your camhub" : "the room"}.
+            {link ? "your camhub" : "the room"}
+            {link?.photos ? ", plus one photo when an alert fires" : ""}.
           </p>
         </>
       )}
@@ -266,6 +276,12 @@ export function Feature({ room, link }: Props) {
           </button>
         </>
       )}
+      {reaction && (
+        <p className="cam-warn" role="status">
+          {reaction}
+        </p>
+      )}
+      {link?.photos && <p className="cam-note">When an alert fires, this camera sends one photo to your camhub.</p>}
       {node.secured && <p className="cam-note">Encrypted with the room password.</p>}
 
       <p className="cam-note">Looks for: {node.checks.map(looksFor).join(", ") || "nothing yet"}</p>
@@ -283,35 +299,18 @@ export function Feature({ room, link }: Props) {
                   {cam.facing === "user" ? "Use back camera" : "Use front camera"}
                 </button>
               )}
-              <div className="cam-toolbar" role="group" aria-label="add a check on the picture">
-                <button type="button" className="mesh-btn" aria-pressed={draw === "zone"} onClick={() => setDraw(draw === "zone" ? null : "zone")}>
-                  Add zone
-                </button>
-                <button type="button" className="mesh-btn" aria-pressed={draw === "line"} onClick={() => setDraw(draw === "line" ? null : "line")}>
-                  Add line
-                </button>
-                <button
-                  type="button"
-                  className="mesh-btn"
-                  disabled={hasLights}
-                  onClick={() =>
-                    node.updateChecks((cur) => {
-                      const c = newLightsCheck(cur);
-                      return c ? [...cur, c] : cur;
-                    })
-                  }
-                >
-                  Add lights check
-                </button>
-              </div>
+              <AreaSetup
+                plan={plan}
+                onPlan={setPlan}
+                hasLights={hasLights}
+                onLights={() =>
+                  node.updateChecks((cur) => {
+                    const c = newLightsCheck(cur);
+                    return c ? [...cur, c] : cur;
+                  })
+                }
+              />
             </>
-          )}
-          {showPreview && draw && (
-            <p className="cam-note" role="status">
-              {draw === "zone"
-                ? "Drag on the picture to draw a zone."
-                : 'Drag on the picture to draw a line. The arrow marks the way that counts as "in".'}
-            </p>
           )}
           <Preview
             videoRef={sim ? null : cam.videoRef}
@@ -319,14 +318,14 @@ export function Feature({ room, link }: Props) {
             mirrored={mirrored}
             checks={node.checks}
             getLive={node.getLive}
-            draw={showPreview ? draw : null}
+            draw={showPreview ? (plan?.kind ?? null) : null}
             onZone={(r) => {
-              node.updateChecks((cur) => [...cur, newZoneCheck(cur, r)]);
-              setDraw(null);
+              node.updateChecks((cur) => [...cur, newZoneCheck(cur, r, plan ?? undefined)]);
+              setPlan(null);
             }}
             onLine={(l) => {
-              node.updateChecks((cur) => [...cur, newLineCheck(cur, l)]);
-              setDraw(null);
+              node.updateChecks((cur) => [...cur, newLineCheck(cur, l, plan ?? undefined)]);
+              setPlan(null);
             }}
           />
         </div>

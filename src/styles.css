@@ -334,3 +334,6 @@ body,
 .cam-node .mesh-btn {
   min-height: 44px;
 }
+.cam-plan { display: grid; gap: 8px; }
+.cam-plan input { min-height: 44px; font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid currentcolor; background: transparent; color: inherit; width: 100%; box-sizing: border-box; }
+.cam-plan button[aria-pressed="true"] { outline: 2px solid currentcolor; outline-offset: -2px; }

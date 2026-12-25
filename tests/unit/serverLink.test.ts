@@ -10,6 +10,7 @@ import {
   deviceSocketUrl,
   enroll,
   type LinkStatus,
+  type ServerAct,
   type ServerAssign,
   type WSCtor,
 } from "../../src/serverLink";
@@ -81,15 +82,16 @@ function setup(random = () => 0.5) {
   const c = clock();
   const status: LinkStatus[] = [];
   const assigns: ServerAssign[] = [];
+  const acts: ServerAct[] = [];
   const lost: string[] = [];
   const link = new ServerLink(
     CREDS,
     "wss://cams.example.org/ws/device",
-    { onStatus: (s) => status.push(s), onAssign: (a) => assigns.push(a), onLost: (w) => lost.push(w) },
+    { onStatus: (s) => status.push(s), onAssign: (a) => assigns.push(a), onAct: (a) => acts.push(a), onLost: (w) => lost.push(w) },
     { WebSocket: FakeWS as unknown as WSCtor, setTimeout: c.setTimeout, clearTimeout: c.clearTimeout, now: c.now, random },
   );
   const ws = () => FakeWS.all[FakeWS.all.length - 1]!;
-  return { c, link, status, assigns, lost, ws };
+  return { c, link, status, assigns, acts, lost, ws };
 }
 
 /** start, open, answer ok */
@@ -354,5 +356,38 @@ describe("enroll", () => {
 
   it("refuses an answer that is not credentials", async () => {
     await expect(enroll(TOKEN, reply(200, { id: "x" }) as unknown as typeof fetch)).rejects.toBeInstanceOf(EnrollError);
+  });
+});
+
+describe("alerts, areas and photos", () => {
+  it("says whether alerts take photos, and passes on what camhub asks for", () => {
+    const s = setup();
+    connected(s, { name: "porch", rev: 1, checks: [], photos: true });
+    expect(s.assigns[0]!.photos).toBe(true);
+    s.ws().say({ t: "act", beep: true, say: "x".repeat(200), photo: "../etc", other: 1 });
+    s.ws().say({ t: "act", photo: "0123456789abcdef" });
+    expect(s.acts).toEqual([{ beep: true, say: "x".repeat(80) }, { photo: "0123456789abcdef" }]);
+  });
+
+  it("ignores requests before camhub has accepted the phone", () => {
+    const s = setup();
+    s.link.start();
+    s.ws().open();
+    s.ws().say({ t: "act", beep: true });
+    expect(s.acts).toEqual([]);
+  });
+
+  it("keeps drawn areas until connected, then sends the newest once", () => {
+    const s = setup();
+    s.link.start();
+    s.ws().open();
+    s.link.sendAreas([{ id: "zone1" }]);
+    s.link.sendAreas([{ id: "zone2" }]);
+    s.link.sendPhoto("0123456789abcdef", "QUJD"); // no connection: not sent, not kept
+    expect(s.ws().frames().map((f) => f.t)).toEqual(["hello"]);
+    s.ws().say({ t: "ok", name: "kitchen", rev: 1, checks: [] });
+    expect(s.ws().frames().slice(1)).toEqual([{ t: "areas", checks: [{ id: "zone2" }] }]);
+    s.link.sendPhoto("0123456789abcdef", "QUJD");
+    expect(s.ws().frames().at(-1)).toEqual({ t: "photo", id: "0123456789abcdef", jpeg: "QUJD" });
   });
 });

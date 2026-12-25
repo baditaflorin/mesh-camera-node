@@ -138,3 +138,17 @@ describe("editing the list", () => {
     expect(removeCheck([z, l], "nope")).toEqual([z, l]);
   });
 });
+
+describe("an area with an intent", () => {
+  const r = { x: 0.1, y: 0.1, w: 0.5, h: 0.5 };
+
+  it("takes the chosen name and thing, and numbers a second one of the same name", () => {
+    const first = newZoneCheck([], r, { name: "Driveway", label: "car" });
+    expect(first.params).toMatchObject({ name: "Driveway", label: "car" });
+    expect(newZoneCheck([first], r, { name: "Driveway", label: "car" }).params.name).toBe("Driveway 1");
+  });
+
+  it("falls back to a numbered name when the typed one is not usable", () => {
+    expect(newLineCheck([], { x1: 0, y1: 0, x2: 1, y2: 1 }, { name: "a/b", label: "person" }).params.name).toBe("line 1");
+  });
+});

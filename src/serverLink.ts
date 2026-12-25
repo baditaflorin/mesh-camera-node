@@ -46,12 +46,18 @@ export async function enroll(token: string, fetchFn: typeof fetch = fetch): Prom
 
 export type LinkStatus = "connecting" | "connected" | "offline";
 
-/** An assignment from the server: the owner's checks for this phone, at a revision. `name` only comes with `ok`. */
-export type ServerAssign = { rev: number; checks: unknown; name?: string };
+/** An assignment from the server: what to watch, at a revision, and whether alerts take photos. */
+export type ServerAssign = { rev: number; checks: unknown; name?: string; photos?: boolean };
+
+/** Something the server asks this phone to do when an alert rule fires. */
+export type ServerAct = { say?: string; beep?: boolean; photo?: string };
+
+const PHOTO_ID_RE = /^[0-9a-f]{16}$/;
 
 export type LinkHandlers = {
   onStatus: (s: LinkStatus) => void;
   onAssign: (a: ServerAssign) => void;
+  onAct?: (a: ServerAct) => void;
   /**
    * The link ended for good. `rejected` (bad id or secret) and `revoked` (the owner removed the phone) mean
    * the credentials are dead. `replaced` means the same phone connected again elsewhere (another tab): the
@@ -113,6 +119,7 @@ export class ServerLink {
   private lastSentAt = -Infinity;
   private pending: string | null = null; // the newest state, as JSON
   private sent: string | null = null; // what this socket last carried
+  private areas: string | null = null; // areas drawn while there was no connection
 
   constructor(creds: ServerCreds, url: string, handlers: LinkHandlers, deps: LinkDeps = {}) {
     this.creds = creds;
@@ -193,13 +200,19 @@ export class ServerLink {
 
   private onFrame(data: unknown): void {
     if (typeof data !== "string" || data.length > MAX_FRAME) return;
-    let m: { t?: unknown; rev?: unknown; checks?: unknown; name?: unknown };
+    let m: { t?: unknown; rev?: unknown; checks?: unknown; name?: unknown; photos?: unknown; say?: unknown; beep?: unknown; photo?: unknown };
     try {
       m = JSON.parse(data) as typeof m;
     } catch {
       return;
     }
     if (typeof m !== "object" || m === null) return;
+    const assignment = (rev: number): ServerAssign => ({
+      rev,
+      checks: m.checks,
+      ...(typeof m.name === "string" ? { name: m.name } : {}),
+      ...(typeof m.photos === "boolean" ? { photos: m.photos } : {}),
+    });
     switch (m.t) {
       case "ok": {
         if (this.ready) return;
@@ -208,17 +221,22 @@ export class ServerLink {
         if (this.okTimer !== null) this.clearT(this.okTimer);
         this.okTimer = null;
         this.h.onStatus("connected");
-        if (typeof m.rev === "number") {
-          this.h.onAssign({ rev: m.rev, checks: m.checks, ...(typeof m.name === "string" ? { name: m.name } : {}) });
-        }
+        if (typeof m.rev === "number") this.h.onAssign(assignment(m.rev));
+        this.flushAreas();
         this.sent = null; // a new socket: say everything again
         this.flush();
         return;
       }
       case "assign":
-        if (this.ready && typeof m.rev === "number") {
-          this.h.onAssign({ rev: m.rev, checks: m.checks, ...(typeof m.name === "string" ? { name: m.name } : {}) });
-        }
+        if (this.ready && typeof m.rev === "number") this.h.onAssign(assignment(m.rev));
+        return;
+      case "act":
+        if (!this.ready) return;
+        this.h.onAct?.({
+          ...(typeof m.say === "string" && m.say ? { say: m.say.slice(0, 80) } : {}),
+          ...(m.beep === true ? { beep: true } : {}),
+          ...(typeof m.photo === "string" && PHOTO_ID_RE.test(m.photo) ? { photo: m.photo } : {}),
+        });
         return;
       case "revoked":
         this.running = false;
@@ -228,10 +246,31 @@ export class ServerLink {
     }
   }
 
+  /** Keeps the areas and lines drawn on this phone at the server, now or as soon as it is connected. */
+  sendAreas(checks: unknown[]): void {
+    this.areas = JSON.stringify(checks);
+    this.flushAreas();
+  }
+
+  /** Sends the picture the server asked for. Without a connection it is simply not sent. */
+  sendPhoto(id: string, jpegBase64: string): void {
+    if (this.open()) this.ws?.send(JSON.stringify({ t: "photo", id, jpeg: jpegBase64 }));
+  }
+
+  private open(): boolean {
+    // closing already, the close event not yet here: nothing should go into it
+    return this.ready && !!this.ws && (this.ws.readyState === undefined || this.ws.readyState === 1);
+  }
+
+  private flushAreas(): void {
+    if (this.areas === null || !this.open()) return;
+    this.ws?.send(`{"t":"areas","checks":${this.areas}}`);
+    this.areas = null;
+  }
+
   private flush(): void {
     if (!this.ready || !this.ws || this.pending === null || this.pending === this.sent) return;
-    // Closing already, the close event not yet here: the next socket says everything again.
-    if (this.ws.readyState !== undefined && this.ws.readyState !== 1) return;
+    if (!this.open()) return; // the next socket says everything again
     const wait = this.lastSentAt + MIN_SEND_MS - this.now();
     if (wait > 0) {
       if (this.sendTimer === null) {
