@@ -64,6 +64,7 @@ type WS = {
   onopen: ((ev: unknown) => void) | null;
   onmessage: ((ev: { data: unknown }) => void) | null;
   onclose: ((ev: { code: number }) => void) | null;
+  readonly readyState?: number;
   onerror: ((ev: unknown) => void) | null;
   send(data: string): void;
   close(code?: number, reason?: string): void;
@@ -227,6 +228,8 @@ export class ServerLink {
 
   private flush(): void {
     if (!this.ready || !this.ws || this.pending === null || this.pending === this.sent) return;
+    // Closing already, the close event not yet here: the next socket says everything again.
+    if (this.ws.readyState !== undefined && this.ws.readyState !== 1) return;
     const wait = this.lastSentAt + MIN_SEND_MS - this.now();
     if (wait > 0) {
       if (this.sendTimer === null) {
