@@ -47,14 +47,17 @@ test("a join link sets the room, name and password", async ({ page }) => {
 test("a second join link in the same tab replaces all three", async ({ page }) => {
   await page.goto(`./${joinHash("first-room-1234", { name: "kitchen" })}`);
   await expect.poll(() => stored(page, ROOM_KEY)).toBe("first-room-1234");
+  // The shell reloads the page for the new room; read only once that is done.
+  const reloaded = page.waitForEvent("load");
   await page.evaluate(
     (hash) => {
       window.location.hash = hash;
     },
     joinHash("second-room-5678", { name: "hallway", pw: "another-test-password" }),
   );
+  await reloaded;
   await expect.poll(() => stored(page, ROOM_KEY)).toBe("second-room-5678");
-  await expect.poll(() => nodeName(page)).toBe("hallway");
+  expect(await nodeName(page)).toBe("hallway");
   expect(await stored(page, PW_KEY)).toBe("another-test-password");
-  await expect.poll(() => page.url()).not.toContain("#");
+  expect(page.url()).not.toContain("#");
 });
