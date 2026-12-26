@@ -12,3 +12,17 @@ try {
 } catch {
   /* storage unavailable: a node opened without storage uses defaults */
 }
+
+// The same for a link opened in a tab that already shows the app: MeshShell then takes the room out
+// of the hash and reloads. This listener is added first, so it runs first and keeps the rest of the
+// link: the name, the checks and the room password.
+if (!serverMode()) {
+  window.addEventListener("hashchange", () => {
+    try {
+      noteSimFlag(window.location.hash, sessionStorage);
+      captureFromHash(window.location.hash, localStorage);
+    } catch {
+      /* storage unavailable */
+    }
+  });
+}
